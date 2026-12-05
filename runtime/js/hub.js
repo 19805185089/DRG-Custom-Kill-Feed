@@ -66,18 +66,14 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
             bind(button,"OnClicked",title,null,kind);
         }
         function dropdown(title,options,value,change,kind,refresh){
-            const line=widget(page,"HorizontalBox"),label=widget(page,"TextBlock");
-            const caption=widget(page,"SizeBox"),fieldBox=widget(page,"SizeBox");
-            const combo=widget(page,"ComboBoxString");
+            const group=widget(page,"VerticalBox"),label=widget(page,"TextBlock");
+            const fieldBox=widget(page,"SizeBox"),combo=widget(page,"ComboBoxString");
             game(label,"SetText",title);
-            game(caption,"SetWidthOverride",104);
             game(fieldBox,"SetMinDesiredHeight",34);
-            add(caption,label);add(fieldBox,combo);
-            const labelSlot=add(line,caption);
-            game(labelSlot,"SetVerticalAlignment",2);
-            slotPadding(labelSlot,0,0,12,0);
-            game(add(line,fieldBox),"SetSize",{SizeRule:1,Value:1});
-            slotPadding(add(column,line),16,0,16,title==="风格"?14:8);
+            // Let Slate measure the localized label at the player's actual font size.
+            slotPadding(add(group,label),0,0,0,8);
+            add(fieldBox,combo);add(group,fieldBox);
+            slotPadding(add(column,group),16,0,16,16);
             const byLabel=new Map();
             for(const [key,text] of options){
                 byLabel.set(text,key);game(combo,"AddOption",text);
@@ -88,7 +84,7 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
                 if(!byLabel.has(text) || byLabel.get(text)===value())return false;
                 change(byLabel.get(text));
             },kind,refresh);
-            return line;
+            return group;
         }
 
         const actions=widget(page,"HorizontalBox");

@@ -55,7 +55,7 @@ function detach(child){
 }
 function attach(parent,child){
     detach(child);parent.children.push(child);child.parent=parent;
-    return obj("slot");
+    child.slot=obj("slot");return child.slot;
 }
 function openHub(){
     const actor=inCave?caveActor:rigActor;
@@ -80,6 +80,7 @@ function assetPath(virtual){
     return rel;
 }
 const methods={
+    SetPadding:(slot,padding)=>{slot.padding=padding;},
     AddOption:(o,label)=>(o.options??=[]).push(label),
     SetSelectedOption:(o,label)=>{assert(o.options.includes(label));o.selected=label;},
     GetViewportSize:()=>({X:viewportWidth,Y:1080}),GetViewportScale:()=>1,
@@ -202,8 +203,8 @@ function click(caption,runTimers=true){
 function select(title,label,runTimers=true){
     const page=(inCave?caveActor:rigActor).props.StylePages[0];
     if(!ui.onScreen || !hubContent.children.includes(page))openHub();
-    const line=visible(page).find(w=>w.name==="HorizontalBox" && w.children.length && visible(w.children[0]).some(c=>c.text===title));
-    const combo=line && visible(line).find(w=>w.name==="ComboBoxString");
+    const group=visible(page).find(w=>w.name==="VerticalBox" && w.children[0]?.text===title);
+    const combo=group && visible(group.children[1]).find(w=>w.name==="ComboBoxString");
     assert(combo?.options.includes(label),"missing dropdown option "+title+" / "+label);
     combo.selected=label;
     bindings.get(combo.GetAddress())(combo,[label,2]);
@@ -286,6 +287,14 @@ function previewNodes(page){
 function checkEmbeddedPreview(gray){
     const page=openHub();
     advance(150);
+    const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
+    assert.deepEqual(groups.map(g=>g.children[0].text),["风格","击杀条展示","累加计数","图标大小","击杀音量"]);
+    for(const group of groups){
+        assert.equal(group.children[1].children[0].name,"ComboBoxString");
+        assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its dropdown");
+        assert(group.slot.padding.Bottom>group.children[0].slot.padding.Bottom,"leave more space between settings");
+    }
+    const numbersGroup=groups.find(g=>g.children[0].text==="累加计数");
     let children=previewNodes(page);
     verifyVisible(catalog[0],1,"counter",false,children);
     assert(pageTextureReads>0,"first page failed to render before the local player controller was ready");
@@ -298,6 +307,11 @@ function checkEmbeddedPreview(gray){
     children=previewNodes(page);
     assert(children.some(w=>w.scale===1.75),"embedded preview failed to resize");
     select("图标大小","150%");assert.equal(setting("size"),150);
+    // Reproduce the screenshot settings and ensure hiding the HUD number leaves its selector accessible.
+    select("图标大小","125%");select("累加计数","隐藏");
+    assert(visible(page).includes(numbersGroup));
+    assert.equal(numbersGroup.children[1].children[0].selected,"隐藏");
+    select("累加计数","显示");select("图标大小","150%");
     const realTotal=local().stats.props.TotalKills;
     for(let count=1;count<=5;count++){
         const before=sounds.length;
@@ -309,6 +323,7 @@ function checkEmbeddedPreview(gray){
     }
     assert.equal(local().stats.props.TotalKills,realTotal,"simulated kills changed real stats");
     select("击杀条展示","平铺");
+    assert(!visible(page).includes(numbersGroup),"row mode must collapse the entire count setting");
     children=previewNodes(page);
     const row=portraitFiles(children).filter(f=>f.startsWith("media/"));
     assert(row.length>=2 && row.length<=5,"page row should show recent kills within the preview width");
