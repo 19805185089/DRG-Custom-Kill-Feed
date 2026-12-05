@@ -1,0 +1,261 @@
+import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
+import {waveName,transitionWeight,rowTiers,iconLayout} from "./feedback.js";
+export function createHUD(dir,getVolume,getMode,getScale,getNumbers){
+    let panel=null,img,label,shown=null,frame=-1,textures=new Map(),folder=null;
+    let ownerKey=null,embedded=null;
+    let under, fading=false, digits, digitFolder=null, glyphs=[],cells=[];
+    let row=null,normal=null,rowImages=[],rowKeys=[],appliedScale=0;
+    let viewportWidth=0,viewportChecked=-Infinity,rowCapacity=1;
+    function resize(pc,horizontal){
+        const now=Date.now();
+        if(now-viewportChecked>=1000){
+            viewportChecked=now;
+            try{
+                const library=StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary");
+                if(usable(library)){
+                    const size=game(library,"GetViewportSize",pc);
+                    const dpi=game(library,"GetViewportScale",pc);
+                    if(size && Number.isFinite(size.X) && size.X>0 && Number.isFinite(dpi) && dpi>0)
+                        viewportWidth=size.X/dpi;
+                }
+            }catch(_){/* A world changing maps can temporarily have no game viewport. */}
+        }
+        // UE4SSL only marshals reflected FGeometry fields. Give both modes the same
+        // design width so the native ScaleBox fits each to the actual column identically.
+        const designWidth=embedded?Math.min(480,viewportWidth||480):0;
+        const layout=iconLayout(getScale(),embedded?Math.max(1,designWidth-8):viewportWidth);
+        rowCapacity=layout.capacity;
+        if(embedded){
+            const height=Math.ceil(layout.side*(horizontal || !getNumbers()?144:168)/144)+8;
+            game(embedded.surface,"SetWidthOverride",designWidth);
+            game(embedded.surface,"SetHeightOverride",height);
+            game(embedded.box,"SetHeightOverride",height);
+        }
+        if(layout.side===appliedScale)return;
+        const scale={X:layout.side/144,Y:layout.side/144};
+        game(normal,"SetRenderScale",scale);
+        game(row,"SetRenderScale",scale);
+        appliedScale=layout.side;
+    }
+    function rowImage(pc,i,tier,index){
+        const key=tier.folder+"/"+String(index).padStart(3,"0")+".png";
+        if(rowKeys[i]!==key || !usable(rowImages[i].tex)){
+            const shared=rowKeys.indexOf(key);
+            const cached=shared>=0 && rowImages[shared].tex;
+            const tex=usable(cached)?cached:texture(pc,dir+"/"+key);
+            setBrush(rowImages[i].img,tex,key);
+            rowImages[i].tex=tex;rowKeys[i]=key;
+        }
+    }
+    function fillRow(pc,tiers,n,tailFrame){
+        const items=rowTiers(Math.max(1,n),tiers,rowCapacity);
+        for(let i=0;i<items.length;i++){
+            if(!rowImages[i]){
+                const cell=widget(panel,"SizeBox"),pic=widget(panel,"Image");
+                game(cell,"SetWidthOverride",144);game(cell,"SetHeightOverride",144);
+                add(cell,pic);add(row,cell);rowImages.push({cell,img:pic});
+            }
+            game(rowImages[i].cell,"SetVisibility",3);
+            rowImage(pc,i,items[i],i===items.length-1?tailFrame:items[i].ms.length-1);
+        }
+        for(let i=items.length;i<rowImages.length;i++)game(rowImages[i].cell,"SetVisibility",1);
+        return items.length-1;
+    }
+    function texture(pc,path){
+        try{
+            const lib=StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary");
+            const tex=game(lib,"ImportFileAsTexture2D",pc,path);
+            if(!usable(tex))throw Error("no texture returned");
+            return tex;
+        }catch(e){throw Error("ImportFileAsTexture2D "+path+": "+String(e));}
+    }
+    function setBrush(image,tex,path){
+        try{
+            if(game(image,"SetBrushFromTexture",tex,false)===false)throw Error("brush rejected");
+        }catch(e){throw Error("SetBrushFromTexture "+path+": "+String(e));}
+    }
+    function unroot(tex){
+        try{if(usable(tex))tex.RemoveFromRoot();}catch(_){/* A previous world may already have released the object. */}
+    }
+    function clearDigits(){
+        for(const tex of glyphs)unroot(tex);
+        glyphs=[];digitFolder=null;
+    }
+    function counter(pc,path,n){
+        if(digitFolder!==path){clearDigits();digitFolder=path;}
+        const text=n?"×"+n:"";
+        game(label,"SetVisibility",!path && n?3:1);
+        if(!path && n)game(label,"SetText",text);
+        game(digits,"SetVisibility",path&&n?3:1);
+        if(!path || !n)return;
+        for(let i=0;i<text.length;i++){
+            const index=text[i]==="×"?10:Number(text[i]);
+            if(!cells[i]){
+                const cell=widget(panel,"SizeBox"),image=widget(panel,"Image");
+                game(cell,"SetWidthOverride",16);game(cell,"SetHeightOverride",24);
+                add(cell,image);add(digits,cell);cells.push({cell,image});
+            }
+            if(!glyphs[index]){
+                const tex=texture(pc,dir+"/"+path+"/"+String(index).padStart(2,"0")+".png");
+                tex.AddToRoot();glyphs[index]=tex;
+            }
+            game(cells[i].image,"SetBrushFromTexture",glyphs[index],false);
+            game(cells[i].cell,"SetVisibility",3);
+        }
+        for(let i=text.length;i<cells.length;i++)game(cells[i].cell,"SetVisibility",1);
+    }
+    function preview(tier){
+        const file=waveName(getVolume());
+        if(!file)return "Muted";
+        const path=tier.folder+"/"+file;
+        if(!playSoundFile(dir+"/"+path,{async:true}))throw Error("WAV playback rejected: "+path);
+        return "Submitted: "+path;
+    }
+    function release(){
+        for(const value of textures.values())unroot(value.tex);
+        textures.clear();folder=null;
+    }
+    function build(pc,mount){
+        const view=userWidget(adapter("CSPage"),mount?mount.page:pc,usable(pc)?pc:null);
+        const canvas=widget(view,"CanvasPanel");
+        __umgSetUserWidgetRoot(view,canvas);
+        const box=widget(view,"VerticalBox"),slot=game(canvas,"AddChildToCanvas",box);
+        const pivot={X:0.5,Y:mount?0.5:0.66};
+        game(slot,"SetAnchors",{Minimum:pivot,Maximum:pivot});game(slot,"SetAlignment",{X:0.5,Y:0.5});
+        game(slot,"SetPosition",{X:0,Y:0});game(slot,"SetSize",{X:144,Y:168});
+        normal=box;row=widget(view,"HorizontalBox");
+        const rowSlot=game(canvas,"AddChildToCanvas",row);
+        game(rowSlot,"SetAnchors",{Minimum:pivot,Maximum:pivot});game(rowSlot,"SetAlignment",{X:.5,Y:.5});
+        game(rowSlot,"SetPosition",{X:0,Y:0});game(rowSlot,"SetAutoSize",true);
+        img=widget(view,"Image");const size=widget(view,"SizeBox");
+        game(size,"SetHeightOverride",144);game(size,"SetWidthOverride",144);
+        const stack=widget(view,"Overlay");under=widget(view,"Image");
+        // UOverlaySlot defaults to left/top and these brushes keep their intrinsic size.
+        for(const image of [under,img]){
+            const layer=add(stack,image);
+            game(layer,"SetHorizontalAlignment",0);game(layer,"SetVerticalAlignment",0);
+        }
+        game(under,"SetVisibility",1);add(size,stack);add(box,size);
+        digits=widget(view,"HorizontalBox");
+        game(add(box,digits),"SetHorizontalAlignment",2);
+        label=widget(view,"TextBlock");game(label,"SetJustification",1);add(box,label);
+        game(view,"SetVisibility",1);
+        if(mount){
+            const fit=widget(mount.page,"ScaleBox"),surface=widget(mount.page,"SizeBox");
+            // EStretch::ScaleToFit, EStretchDirection::DownOnly.
+            game(fit,"SetStretch",2);game(fit,"SetStretchDirection",1);
+            add(surface,view);add(fit,surface);add(mount.box,fit);
+            embedded={box:mount.box,fit,surface};
+        }else game(view,"AddToViewport",200);
+        panel=view;ownerKey=identity(mount?mount.box:pc);appliedScale=0;
+    }
+    function draw(state,idx){
+        const t=state.tier;
+        if(state.horizontal){rowImage(state.pc,state.tail,t,idx);frame=idx;return;}
+        if(!textures.has(idx)){
+            const path=dir+"/"+t.folder+"/"+String(idx).padStart(3,"0")+".png";
+            const tex=texture(state.pc,path);
+            tex.AddToRoot();textures.set(idx,{tex});
+        }
+        setBrush(img,textures.get(idx).tex,t.folder+" frame "+idx);frame=idx;
+    }
+    function frameIndex(ms,elapsed){
+        let index=0;
+        while(index<ms.length-1 && elapsed>=ms[index])elapsed-=ms[index++];
+        return index;
+    }
+    function attachedTo(view,pc){
+        if(!usable(view) || game(view,"IsInViewport")!==true)return false;
+        const owner=game(view,"GetOwningPlayer");
+        return usable(owner) && identity(owner)===identity(pc);
+    }
+    function hide(){shown=null;frame=-1;fading=false;if(usable(panel))game(panel,"SetVisibility",1);}
+    function reset(travel){
+        shown=null;frame=-1;fading=false;
+        clearDigits();release();
+        cells=[];rowImages=[];rowKeys=[];
+        const oldPanel=embedded?embedded.fit:panel;
+        embedded=panel=img=label=digits=under=row=normal=ownerKey=null;
+        appliedScale=0;viewportWidth=0;viewportChecked=-Infinity;
+        try{if(!travel && usable(oldPanel))game(oldPanel,"RemoveFromParent");}catch(_){/* Already detached. */}
+    }
+    return {
+        preview,reset,
+        hide,
+        show(pc,tier,n,numbers,style,options={}){
+            const demo=!!options.demo,mount=options.mount;
+            if(mount && (!usable(mount.page) || !usable(mount.box)))throw Error("Mod Hub preview container is unavailable");
+            const world=usable(pc)?pc:mount&&mount.page;
+            // A detached rig preview can still be a valid UObject after world travel.
+            if(panel){
+                let attached=false;
+                try{
+                    attached=mount ? !!embedded && usable(panel) && ownerKey===identity(mount.box)
+                        : !embedded && ownerKey===identity(pc) && attachedTo(panel,pc);
+                }catch(_){}
+                if(!attached)reset(false);
+            }
+            if(!panel){
+                build(pc,mount);
+                if(!mount && !attachedTo(panel,pc)){reset(false);throw Error("AddToViewport did not attach HUD to local player");}
+            }
+            const previous=shown;shown=null;
+            const horizontal=getMode()==="row";
+            resize(world,horizontal);
+            game(normal,"SetVisibility",horizontal?1:3);game(row,"SetVisibility",horizontal?3:1);
+            fading=!!(!demo && !horizontal && previous && !previous.demo && previous.styleId===style.id && !previous.horizontal && n>previous.n && tier.kills>previous.tier.kills && textures.has(frame) && Date.now()<previous.until);
+            if(fading){game(under,"SetBrushFromTexture",textures.get(frame).tex,false);game(under,"SetRenderOpacity",1);}
+            game(under,"SetVisibility",fading?3:1);game(img,"SetRenderOpacity",fading?0:1);
+            if(folder!==tier.folder){release();folder=tier.folder;}
+            const duration=tier.ms.reduce((a,b)=>a+b,0);
+            const now=Date.now(),timing=options.timing;
+            const firstFrame=options.still?tier.ms.length-1:timing?frameIndex(tier.ms,now-timing.start):0;
+            const state={pc:world,tier,n,demo,pinned:!!options.pinned,styleId:style.id,horizontal,
+                tail:horizontal?fillRow(world,style.tiers,n,firstFrame):0};
+            frame=-1;draw(state,firstFrame);
+            game(panel,"SetVisibility",3);
+            if(!mount && game(panel,"IsVisible")!==true)throw Error("HUD stayed hidden after SetVisibility");
+            let numbersError=null;
+            if(!horizontal && !getNumbers()){
+                game(digits,"SetVisibility",1);game(label,"SetVisibility",1);
+            }else if(!horizontal){
+                try{counter(world,numbers,n);}
+                catch(e){
+                    numbersError=String(e);
+                    game(digits,"SetVisibility",1);game(label,"SetText","×"+n);game(label,"SetVisibility",3);
+                }
+            }
+            state.start=timing?timing.start:Date.now();
+            state.until=timing?timing.until:state.start+(horizontal?style.windowMs:Math.max(900,duration));
+            state.checkAt=Date.now()+200;shown=options.still && state.pinned?null:state;
+            return {start:state.start,until:state.until,numbersError};
+        },
+        tick(now){
+            if(!shown)return;
+            const elapsed=now-shown.start;
+            if(!shown.pinned && now>=shown.until){hide();return;}
+            if(!embedded && now>=shown.checkAt){
+                shown.checkAt=now+300;
+                if(!attachedTo(panel,shown.pc) || game(panel,"IsVisible")!==true){
+                    const demo=shown.demo;
+                    reset(false);
+                    throw Error(demo?"Preview detached from viewport":"Mission HUD detached from viewport");
+                }
+            }
+            if(fading){
+                const w=transitionWeight(elapsed);game(under,"SetRenderOpacity",1-w);game(img,"SetRenderOpacity",w);
+                if(w>=1){fading=false;game(under,"SetVisibility",1);}
+            }
+            const next=frameIndex(shown.tier.ms,elapsed);
+            if(frame!==next){
+                try{draw(shown,next);}
+                catch(e){
+                    // A missing animation frame should leave the previous portrait on screen.
+                    frame=next;print("[Custom Kill Feed] HUD frame "+next+" failed: "+String(e));
+                }
+            }
+            // Keep the final brush attached to the page without polling any live UObjects.
+            if(shown.pinned && next===shown.tier.ms.length-1)shown=null;
+        }
+    };
+}

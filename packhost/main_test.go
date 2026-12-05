@@ -1,0 +1,212 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestSelectionAndTiming(t *testing.T) {
+	ms := time.Millisecond
+	start := time.Now()
+	levels := []tier{{kills: 1, wave: "A", ends: []time.Duration{ms}}, {kills: 4, wave: "B", ends: []time.Duration{ms}}, {kills: 8, wave: "C", ends: []time.Duration{ms}}}
+	p := player{styles: []style{{tiers: levels, window: 3500 * ms}, {tiers: []tier{{kills: 1, wave: "D", ends: []time.Duration{ms}}}, window: 4500 * ms}}}
+	cases := []struct {
+		at           int
+		command, cue string
+		n            int
+		changed      bool
+	}{
+		{0, "kills 1", "A", 1, false}, {300, "kills 3", "B", 4, false}, {600, "kills 5", "C", 9, false}, {4100, "kills 1", "A", 1, false},
+		{4200, "next", "D", 0, true}, {4300, "kills 7", "D", 7, false}, {4400, "reset", "", 0, false}, {4500, "kills 1", "D", 1, false},
+		{4600, "next", "A", 0, true}, {4700, "kills -1", "", 0, false}, {4800, "kills 8", "C", 8, false},
+	}
+	for _, v := range cases {
+		q, changed := p.apply(v.command, start.Add(time.Duration(v.at)*ms))
+		if q != v.cue || changed != v.changed || p.shown.count != v.n {
+			t.Fatalf("%+v: %s %d %v", v, q, p.shown.count, changed)
+		}
+	}
+	frames := []*image.RGBA{image.NewRGBA(image.Rect(0, 0, 1, 1)), image.NewRGBA(image.Rect(0, 0, 1, 1))}
+	tr := tier{frames: frames, ends: []time.Duration{35 * ms, 90 * ms}}
+	if tr.frame(34*ms) != frames[0] || tr.frame(35*ms) != frames[1] || tr.frame(time.Hour) != frames[1] {
+		t.Fatal("frame timing")
+	}
+}
+
+// Generate a real tier archive in the test directory. The legacy fox and moth
+// directories no longer ship in the source tree.
+func makeTestStyle(t *testing.T, dir string) {
+	t.Helper()
+	makeTestStyleSizes(t, dir, 256, 256)
+}
+
+func makeTestStyleSizes(t *testing.T, dir string, first, second int) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "style.json"), []byte(`{"version":1,"name":"Test","windowMs":3500,"tiers":[{"kills":1,"file":"01.webpack"}]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	encode := func(side int) []byte {
+		var out bytes.Buffer
+		if err := png.Encode(&out, image.NewRGBA(image.Rect(0, 0, side, side))); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	frame := encode(first)
+	wav, err := os.ReadFile("../styles/big-dog/01.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(&archive)
+	for name, raw := range map[string][]byte{
+		"tier.json": []byte(`{"version":1,"icon":"icon.png","frameMs":[35,140]}`),
+		"icon.png":  frame, "frames/000.png": frame, "frames/001.png": encode(second), "sound.wav": wav,
+	} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.Write(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "01.webpack"), archive.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadPackMedia(t *testing.T) {
+	dir := t.TempDir()
+	makeTestStyle(t, dir)
+	style, err := loadStyle(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := style.tiers[0]
+	if len(v.frames) != 2 || v.ends[1] != 175*time.Millisecond || v.frames[0].RGBAAt(0, 0).A != 0 {
+		t.Fatal("unexpected timing or alpha")
+	}
+	if w, e := os.ReadFile(v.wave); e != nil || !validWave(w) {
+		t.Fatal("unusable extracted cue")
+	}
+}
+func TestRejectBrokenStyleAndKeepOthers(t *testing.T) {
+	root := t.TempDir()
+	invalid := filepath.Join(root, "Styles", "invalid")
+	os.MkdirAll(invalid, 0755)
+	os.WriteFile(filepath.Join(invalid, "style.json"), []byte(`{"version":1,"name":"bad","windowMs":500,"tiers":[{"kills":1,"file":"../x.webpack"}]}`), 0644)
+	dir := filepath.Join(root, "Styles", "good")
+	makeTestStyle(t, dir)
+	s, errs := catalog(root)
+	if len(s) != 1 || s[0].id != "good" || len(errs) != 1 {
+		t.Fatal(s, errs)
+	}
+	f, _ := os.Create(filepath.Join(dir, "01.webpack"))
+	w := zip.NewWriter(f)
+	w.Create("../escape")
+	w.Close()
+	f.Close()
+	if _, e := loadStyle(dir, t.TempDir()); e == nil {
+		t.Fatal("accepted invalid archive")
+	}
+}
+
+func TestHighResolutionFrames(t *testing.T) {
+	dir := t.TempDir()
+	makeTestStyleSizes(t, dir, 512, 512)
+	s, err := loadStyle(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	prepared, err := prepareTier(root, s.tiers[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, prepared.Folder, "001.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width != 512 || cfg.Height != 512 {
+		t.Fatalf("prepared frame dimensions: %v, %v", cfg, err)
+	}
+	for _, dims := range [][2]int{{256, 512}, {512, 256}, {384, 384}} {
+		makeTestStyleSizes(t, dir, dims[0], dims[1])
+		if _, err := loadStyle(dir, t.TempDir()); err == nil {
+			t.Fatalf("accepted unsupported dimensions %v", dims)
+		}
+	}
+}
+
+func TestWarmCacheRepairsMissingSwitchTargets(t *testing.T) {
+	source := t.TempDir()
+	makeTestStyle(t, source)
+	root := t.TempDir()
+	s, err := loadStyle(source, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := prepareTier(root, s.tiers[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, initial.Folder)
+	half, err := os.ReadFile(filepath.Join(dir, "sound-50.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(dir, "sound-50.wav")); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "sound-80.wav"), []byte("truncated"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(dir, "001.png")); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := prepareTier(root, s.tiers[0])
+	if err != nil || repaired.Folder != initial.Folder {
+		t.Fatal(repaired, err)
+	}
+	actual, err := os.ReadFile(filepath.Join(dir, "sound-50.wav"))
+	if err != nil || !bytes.Equal(half, actual) {
+		t.Fatal("missing or incorrect 50% cue", err)
+	}
+	other, err := os.ReadFile(filepath.Join(dir, "sound-80.wav"))
+	if err != nil || !validWave(other) {
+		t.Fatal("invalid 80% cue", err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "001.png")); err != nil {
+		t.Fatal(err)
+	}
+	// A truncated nonempty first frame with intact sound reproduces audio without an icon.
+	first := filepath.Join(dir, "000.png")
+	original, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(first, original[:len(original)-12], 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = prepareTier(root, s.tiers[0]); err != nil {
+		t.Fatal(err)
+	}
+	fixed, err := os.ReadFile(first)
+	if err != nil || !bytes.Equal(fixed, original) {
+		t.Fatal("first frame still truncated despite an intact WAV", err)
+	}
+}

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "name": "大狗叫",
+  "windowMs": 3500,
+  "tiers": [
+    {
+      "kills": 1,
+      "file": "01.webpack"
+    },
+    {
+      "kills": 5,
+      "file": "05.webpack"
+    },
+    {
+      "kills": 10,
+      "file": "10.webpack"
+    },
+    {
+      "kills": 15,
+      "file": "15.webpack"
+    },
+    {
+      "kills": 20,
+      "file": "20.webpack"
+    },
+    {
+      "kills": 25,
+      "file": "25.webpack"
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+)
+
+type preparedTier struct {
+	Kills  int    `json:"kills"`
+	Folder string `json:"folder"`
+	Ms     []int  `json:"ms"`
+}
+type preparedStyle struct {
+	Counter string         `json:"counter,omitempty"`
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Window  int            `json:"windowMs"`
+	Tiers   []preparedTier `json:"tiers"`
+}
+
+func tierReady(dir string, frameCount int, wavSize int64) bool {
+	if !cachedFile(filepath.Join(dir, "sound.wav"), wavSize) {
+		return false
+	}
+	for step := 10; step < 100; step += 10 {
+		if !cachedFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)), wavSize) {
+			return false
+		}
+	}
+	for i := 0; i < frameCount; i++ {
+		if !cachedFile(filepath.Join(dir, fmt.Sprintf("%03d.png", i)), -1) {
+			return false
+		}
+	}
+	return true
+}
+func prepareTier(root string, t tier) (preparedTier, error) {
+	p := preparedTier{Kills: t.kills}
+	file, err := os.Open(t.path)
+	if err != nil {
+		return p, err
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, file)
+	file.Close()
+	if err != nil {
+		return p, err
+	}
+	p.Folder = fmt.Sprintf("media/v13-%x", h.Sum(nil))
+	prev := time.Duration(0)
+	for _, end := range t.ends {
+		p.Ms = append(p.Ms, int((end-prev)/time.Millisecond))
+		prev = end
+	}
+	dir := filepath.Join(root, filepath.FromSlash(p.Folder))
+	waveInfo, err := os.Stat(t.wave)
+	if err != nil {
+		return p, err
+	}
+	if tierReady(dir, len(t.frames), waveInfo.Size()) {
+		return p, nil
+	}
+	if err = os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		return p, err
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), "build-")
+	if err != nil {
+		return p, err
+	}
+	defer os.RemoveAll(tmp)
+	for i, img := range t.frames {
+		f, e := os.Create(filepath.Join(tmp, fmt.Sprintf("%03d.png", i)))
+		if e != nil {
+			return p, e
+		}
+		e = png.Encode(f, img)
+		closeErr := f.Close()
+		if e != nil {
+			return p, e
+		}
+		if closeErr != nil {
+			return p, closeErr
+		}
+	}
+	wav, err := os.ReadFile(t.wave)
+	if err != nil {
+		return p, err
+	}
+	if err = os.WriteFile(filepath.Join(tmp, "sound.wav"), wav, 0644); err != nil {
+		return p, err
+	}
+	if err = volumeFiles(tmp, wav); err != nil {
+		return p, err
+	}
+	return p, publishCache(tmp, dir)
+}
+func prepare(source, saved string) error {
+	mods := filepath.Join(saved, "Saved", "SaveGames", "Mods")
+	root := filepath.Join(mods, saveFolder)
+	if e := os.MkdirAll(root, 0755); e != nil {
+		return e
+	}
+	builtin := filepath.Join(source, "Styles")
+	custom := filepath.Join(root, "Styles")
+	if e := os.MkdirAll(custom, 0755); e != nil {
+		return e
+	}
+	var issues []error
+	if err := migrateLegacy(mods, root); err != nil {
+		issues = append(issues, fmt.Errorf("legacy import (will retry): %w", err))
+	}
+	ids := map[string]bool{}
+	for _, d := range []string{builtin, custom} {
+		entries, e := os.ReadDir(d)
+		if e != nil {
+			issues = append(issues, e)
+			continue
+		}
+		for _, v := range entries {
+			if v.IsDir() {
+				ids[v.Name()] = true
+			}
+		}
+	}
+	var names []string
+	for id := range ids {
+		names = append(names, id)
+	}
+	sort.Strings(names)
+	var warnings []string
+	for _, e := range issues {
+		warnings = append(warnings, e.Error())
+	}
+	result := []preparedStyle{}
+	// Release each style's decoded high-resolution frames before loading the next.
+	for _, id := range names {
+		s, e := loadOverlay(filepath.Join(builtin, id), filepath.Join(custom, id), filepath.Join(root, "audio-cache"))
+		if e != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", id, e))
+			continue
+		}
+		out := preparedStyle{ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
+		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), filepath.Join(builtin, s.id))
+		if glyphErr != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", s.id, glyphErr))
+			counterPath, _ = prepareCounter(root, source)
+		}
+		out.Counter = counterPath
+		for _, t := range s.tiers {
+			p, e := prepareTier(root, t)
+			if e != nil {
+				warnings = append(warnings, e.Error())
+				break
+			}
+			out.Tiers = append(out.Tiers, p)
+		}
+		if len(out.Tiers) == len(s.tiers) {
+			result = append(result, out)
+		}
+	}
+	b, e := json.Marshal(struct {
+		Styles   []preparedStyle `json:"styles"`
+		Warnings []string        `json:"warnings"`
+	}{result, warnings})
+	if e != nil {
+		return e
+	}
+	tmp, e := os.CreateTemp(root, "catalog-")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(tmp.Name())
+	_, e = tmp.Write(b)
+	closed := tmp.Close()
+	if e != nil {
+		return e
+	}
+	if closed != nil {
+		return closed
+	}
+	return os.Rename(tmp.Name(), filepath.Join(root, "catalog.json"))
+}

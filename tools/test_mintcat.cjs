@@ -1,0 +1,488 @@
+// node --experimental-vm-modules tools/test_mintcat.cjs <deployed-js> <prepared-dir> [--timer-check|--hub-check]
+// Run the release modules; only the UE4SSL/engine boundary is simulated.
+const vm=require("vm"),fs=require("fs"),path=require("path"),assert=require("assert").strict;
+const [dir,saved,scenario]=process.argv.slice(2);
+if(!dir||!saved)throw Error("Pass the installed js folder and prepared catalog directory");
+
+const saveDir="/game/FSD/Saved/SaveGames/Mods/Custom Kill Feed/";
+const catalogText=fs.readFileSync(path.join(saved,"catalog.json"),"utf8");
+const catalog=JSON.parse(catalogText).styles;
+const style=id=>{const value=catalog.find(x=>x.id===id);assert(value,id);return value;};
+const panels=[],sounds=[],bindings=new Map(),store=new Map(),nativeTimers=[],mapEvents=[];
+let now=5000,uid=1,onPre,onPost,registered=0,catalogReady=false,inCave=false;
+let runningTimer=null,nestedTimers=0;
+let currentCatalog=catalogText;
+let viewportWidth=1920,worldGeneration=0,controllerReady=false,pageTextureReads=0;
+const brushWrites=[];
+let failNextPortrait=null,failedPortraits=0,missGlyph=false;
+function interruptPortrait(method,file){
+    if(failNextPortrait!==method || !file.startsWith("media/"))return false;
+    failNextPortrait=null;failedPortraits++;return true;
+}
+function obj(name,props={}){
+    const id=uid++;
+    return {name,props,children:[],IsValid:()=>true,GetAddress:()=>id,GetName:()=>name,AddToRoot(){},RemoveFromRoot(){}};
+}
+function player(name,kills){
+    const stats=obj(name+"Stats",{TotalKills:kills});
+    return {stats,controller:obj(name+"Controller",{PlayerState:obj(name+"State",{PlayerStatsComponent:stats})})};
+}
+const rig=player("Rig",16),cave=player("Cave",41);
+const local=()=>inCave?cave:rig;
+const viewport=obj("viewport"),engine=obj("GameEngine",{GameViewport:viewport});
+const hubClass=obj("Mod_ModHub_C");
+function createHubUI(){
+    const widget=obj("ModHub_C",{MenuItemList:obj("List",{MenuItems:[]})});
+    widget.content=obj("Mod Hub page content");attach(widget,widget.content);
+    return widget;
+}
+function createHost(){
+    const actor=obj("Mod_ModHub_C",{Widget_ModHub:createHubUI(),RegisteredMods:[]});
+    actor.GetClass=()=>hubClass;
+    return actor;
+}
+const rigHost=createHost(),caveHost=createHost();
+let host=rigHost,ui=host.props.Widget_ModHub,hubContent=ui.content;
+function selectHost(){
+    host=inCave?caveHost:rigHost;ui=host.props.Widget_ModHub;hubContent=ui.content;
+}
+const rigActor=obj("InitSpacerig"),caveActor=obj("InitCave"),pawn=obj("miner");
+function detach(child){
+    if(child.parent){
+        child.parent.children=child.parent.children.filter(w=>w!==child);
+        child.parent=null;
+    }
+}
+function attach(parent,child){
+    detach(child);parent.children.push(child);child.parent=parent;
+    return obj("slot");
+}
+function openHub(){
+    const actor=inCave?caveActor:rigActor;
+    const page=actor.props.StylePages?.[0];
+    assert(host.props.RegisteredMods.includes(actor),"mod was not registered in the current world's Mod Hub");
+    assert(ui.props.MenuItemList.props.MenuItems.some(item=>item.props.UserMod===actor),
+        "the current Mod Hub widget has no row for this mod");
+    assert(page && page.props.world===host,"Mod Hub has no page belonging to the current world");
+    attach(hubContent,page);ui.onScreen=true;ui.visibility=0;
+    flush();
+    return page;
+}
+function closeHub(){
+    ui.onScreen=false;ui.visibility=1;
+    for(const page of [...hubContent.children])detach(page);
+}
+
+function assetPath(virtual){
+    assert(virtual.startsWith(saveDir),"wrong asset directory "+virtual);
+    const rel=virtual.slice(saveDir.length);
+    assert(fs.existsSync(path.join(saved,rel)),"missing "+rel);
+    return rel;
+}
+const methods={
+    AddOption:(o,label)=>(o.options??=[]).push(label),
+    SetSelectedOption:(o,label)=>{assert(o.options.includes(label));o.selected=label;},
+    GetViewportSize:()=>({X:viewportWidth,Y:1080}),GetViewportScale:()=>1,
+    GetActorOfClass:(_o,world,cls)=>{
+        const caveWorld=world===caveHost || world===cave.controller || (world===viewport && inCave);
+        if(cls.GetName()==="Mod_ModHub_C")return caveWorld?caveHost:rigHost;
+        return cls.GetName()===(caveWorld?"InitCave_C":"InitSpacerig_C")?(caveWorld?caveActor:rigActor):null;
+    },
+    GetLocalPlayerCharacter:()=>pawn,GetPlayerState:()=>local().controller.props.PlayerState,
+    GetPlayerController:()=>local().controller,IsLocalPlayerController:o=>controllerReady && o===local().controller,
+    RegisterMod:(o,mod)=>{o.props.RegisteredMods.push(mod);registered++;},
+    AddModToUI:(o,mod)=>o.props.MenuItemList.props.MenuItems.push(obj("row",{UserMod:mod})),
+    AddToViewport:o=>{
+        if(failNextPortrait==="attach"){
+            failNextPortrait=null;failedPortraits++;return;
+        }
+        o.onScreen=true;o.attachedAt=now;panels.push(o);
+    },
+    IsInViewport:o=>!!o.onScreen,RemoveFromParent:o=>{o.onScreen=false;detach(o);},
+    GetOwningPlayer:o=>o.props.owner,IsVisible:o=>[0,3,4].includes(o.visibility),
+    GetParent:o=>o.parent||null,
+    SetRenderScale:(o,value)=>{o.scale=value.X;},SetWidthOverride:(o,width)=>{o.width=width;},
+    SetHeightOverride:(o,height)=>{o.height=height;},SetStretch:(o,stretch)=>{o.stretch=stretch;},
+    SetStretchDirection:(o,value)=>{o.stretchDirection=value;},
+    SetText:(o,text)=>{o.text=text;},SetVisibility:(o,value)=>{o.visibility=value;},
+    SetRenderOpacity:(o,value)=>{o.opacity=value;},
+    AddChild:attach,AddChildToCanvas:attach,ClearChildren:o=>{for(const w of [...o.children])detach(w);},
+    ImportFileAsTexture2D:(_o,pc,file)=>{
+        if(pc===local().controller){
+            assert(controllerReady,"native texture import used a player before one became available");
+        }else{
+            assert(pc.name==="page" && pc.props.world===host && pc.props.generation===worldGeneration,
+                "texture context does not belong to the current Mod Hub page");
+            pageTextureReads++;
+        }
+        const rel=assetPath(file);
+        if(interruptPortrait("import",rel))return null;
+        if(missGlyph && rel.startsWith("numbers/")){missGlyph=false;return null;}
+        const data=fs.readFileSync(path.join(saved,rel));
+        assert.deepEqual([...data.subarray(0,8)],[137,80,78,71,13,10,26,10]);
+        assert(data.readUInt32BE(16)>0 && data.readUInt32BE(20)>0,"empty PNG texture");
+        return obj("texture",{file:rel});
+    },
+    SetBrushFromTexture:(o,tex)=>{
+        if(interruptPortrait("brush",tex.props.file))throw Error("transient brush failure");
+        o.props.Brush={ResourceObject:tex};brushWrites.push(o);
+    }
+};
+const lookupAPI=process.env.CS_LOOKUP||"FindAllOf";
+function lookup(name){
+    const results=name==="GameEngine"?[engine]:name==="Mod_ModHub_C"?(inCave?[rigHost,caveHost]:[rigHost]):[];
+    return lookupAPI==="FindFirstOf"?results[0]||null:results;
+}
+const context=vm.createContext({
+    Date:{now:()=>now},print:()=>{},getGameDirectory:()=>"/game/FSD",
+    readFile:p=>p===saveDir+"catalog.json"?(catalogReady?currentCatalog:null):store.get(p)||null,
+    writeFile:(p,v)=>{assert(p.startsWith(saveDir));store.set(p,v);return true;},
+    stopSound:()=>true,playSoundFile:file=>{sounds.push(assetPath(file));return true;},
+    setInterval:(fn,ms)=>registerTimer(fn,Math.max(10,ms),true),
+    setTimeout:(fn,ms)=>registerTimer(fn,Math.max(0,ms),false),
+    RegisterLoadMapPreHook:fn=>{onPre=fn;return 1;},RegisterLoadMapPostHook:fn=>{onPost=fn;return 2;},
+    [lookupAPI]:lookup,
+    GetProperty:(o,k)=>o.props[k],SetProperty:(o,k,v)=>{o.props[k]=v;return true;},
+    StaticFindObject:p=>obj(p.split(".").pop()),__umgCreateUserWidget:(_t,world,pc)=>obj("page",{world,owner:pc,generation:worldGeneration}),
+    __umgConstructWidget:(_o,n)=>obj(n),
+    __umgSetUserWidgetRoot:(o,root)=>{o.children=[root];},
+    __umgDispatchSync:(o,m,...args)=>(methods[m]||(()=>true))(o,...args),
+    BindDelegateCallback:(w,k,fn)=>{bindings.set(w.GetAddress(),fn);return w.GetAddress();},
+    UnbindDelegateCallback:id=>bindings.delete(id)
+});
+async function start(){
+    nativeTimers.length=0;mapEvents.length=0;runningTimer=null;
+    const mods=new Map();
+    function load(fname){
+        if(!mods.has(fname))mods.set(fname,new vm.SourceTextModule(fs.readFileSync(path.join(dir,fname),"utf8"),{context,identifier:fname}));
+        return mods.get(fname);
+    }
+    const main=load("main.js");await main.link(n=>load(n.replace(/^\.\//,"")));await main.evaluate();
+}
+const rigMap="/Game/Maps/SpaceRig/LVL_SpaceRig",caveMap="/Game/Maps/LVL_Procedural";
+function queueMap(phase,map){
+    mapEvents.push({phase,map,host:"",portal:"",redirectUrl:"",error:"",hasPendingNetGame:false});
+}
+function leaveWorld(){
+    closeHub();queueMap("pre",inCave?rigMap:caveMap);worldGeneration++;
+    // Simulate UE removing the outgoing world's layers; the UObject wrappers remain valid.
+    for(const w of panels)if(w.props.owner===local().controller)w.onScreen=false;
+}
+function arrived(){selectHost();queueMap("post",inCave?caveMap:rigMap);}
+function registerTimer(fn,ms,repeats){
+    // Model an affected host ceasing to fire a repeating callback after nested registration.
+    // Keep this a safe JS scheduling fault, with no native memory operations.
+    if(runningTimer){
+        nestedTimers++;
+        if(runningTimer.repeats && scenario!=="--hub-check")runningTimer.inactive=true;
+    }
+    const id=uid++;
+    nativeTimers.push({id,fn,ms,repeats,next:now+ms,inactive:false});
+    return id;
+}
+function advance(ms){
+    now+=ms;
+    // UE4SSL JSMod drains its FIFO of immutable map snapshots before processing due timers.
+    for(const event of mapEvents.splice(0))(event.phase==="pre"?onPre:onPost)(event);
+    const due=nativeTimers.filter(t=>!t.inactive && t.next<=now);
+    for(const timer of due){
+        if(timer.repeats)timer.next=now+timer.ms;
+        else nativeTimers.splice(nativeTimers.indexOf(timer),1);
+        runningTimer=timer;
+        try{timer.fn();}finally{runningTimer=null;}
+    }
+}
+function flush(){advance(25);}
+function click(caption,runTimers=true){
+    const page=(inCave?caveActor:rigActor).props.StylePages?.[0];
+    if(!ui.onScreen || !hubContent.children.includes(page))openHub();
+    const btn=visible(page).find(w=>w.name==="Button" && w.children[0]?.text?.includes(caption) && bindings.has(w.GetAddress()));
+    assert(btn,"no active Mod Hub control for "+caption);bindings.get(btn.GetAddress())();if(runTimers)flush();
+}
+function select(title,label,runTimers=true){
+    const page=(inCave?caveActor:rigActor).props.StylePages[0];
+    if(!ui.onScreen || !hubContent.children.includes(page))openHub();
+    const line=visible(page).find(w=>w.name==="HorizontalBox" && w.children.length && visible(w.children[0]).some(c=>c.text===title));
+    const combo=line && visible(line).find(w=>w.name==="ComboBoxString");
+    assert(combo?.options.includes(label),"missing dropdown option "+title+" / "+label);
+    combo.selected=label;
+    bindings.get(combo.GetAddress())(combo,[label,2]);
+    if(runTimers)flush();
+}
+function visible(w,opacity=1,result=[]){
+    if(w.visibility===1 || w.visibility===2)return result;
+    opacity*=w.opacity===undefined?1:w.opacity;
+    if(opacity===0)return result;
+    result.push(w);
+    for(const child of w.children)visible(child,opacity,result);
+    return result;
+}
+function contains(root,target){
+    return root===target || root.children.some(child=>contains(child,target));
+}
+function rendered(){
+    const panel=panels.at(-1);
+    assert(panel?.onScreen,"no on-screen panel");assert.equal(panel.props.owner,local().controller);
+    return visible(panel);
+}
+function portraitFiles(nodes){
+    return nodes.map(w=>w.props.Brush?.ResourceObject).filter(t=>t?.IsValid()).map(t=>t.props.file);
+}
+function visiblePortraitsInWorld(){
+    return panels.filter(w=>w.onScreen && w.props.owner===local().controller)
+        .flatMap(w=>portraitFiles(visible(w))).filter(f=>f.startsWith("media/"));
+}
+function verifyKill(kills,theme,number,volume,layout,transientFailure,textCounter=false){
+    const before=sounds.length,failedBefore=failedPortraits;
+    if(transientFailure){
+        assert.deepEqual(visiblePortraitsInWorld(),[],"new map already had a visible portrait before the kill");
+        failNextPortrait=transientFailure;
+    }
+    local().stats.props.TotalKills+=kills;advance(150);
+    const tier=theme.tiers.filter(t=>t.kills<=number).at(-1);
+    if(volume){
+        assert.equal(sounds.length,before+1,"only the real kill should sound");
+        assert.equal(sounds.at(-1),tier.folder+(volume===100?"/sound.wav":"/sound-"+volume+".wav"));
+    }else assert.equal(sounds.length,before,"muted real kill played audio");
+    if(transientFailure){
+        assert.equal(failedPortraits,failedBefore+1,"test did not reach the transient "+transientFailure+" failure");
+        // Advance the engine timer without another kill. A retry must draw without replaying audio.
+    }
+    for(let i=0;i<7;i++)advance(25);
+    assert.equal(sounds.length,before+(volume?1:0),"a HUD retry replayed the WAV");
+    verifyVisible(theme,number,layout,textCounter);
+}
+function verifyVisible(theme,number,layout,textCounter=false,nodes=rendered(),capacity=6){
+    const tier=theme.tiers.filter(t=>t.kills<=number).at(-1);
+    const files=portraitFiles(nodes);
+    const portraits=files.filter(f=>f.startsWith("media/"));
+    assert(portraits.length>0,"no visible portrait "+theme.name);
+    assert(portraits.at(-1).startsWith(tier.folder+"/"),"wrong visible portrait "+portraits.at(-1)+" expected "+tier.folder);
+    const glyphs=files.filter(f=>f.startsWith("numbers/"));
+    if(layout==="counter"){
+        assert.equal(portraits.length,1,"counter is not a single portrait");
+        if(store.get(saveDir+"show-count.json")==="false"){
+            assert.equal(glyphs.length,0);
+            assert(!nodes.some(w=>w.name==="TextBlock" && w.text?.startsWith("×")),"fallback numbers still visible");
+        }else if(textCounter){
+            assert.equal(glyphs.length,0);
+            assert(nodes.some(w=>w.name==="TextBlock" && w.text==="×"+number),"missing fallback kill count");
+        }else assert.deepEqual(glyphs,Array.from("×"+number,c=>theme.counter+"/"+(c==="×"?"10":c.padStart(2,"0"))+".png"));
+    }else{
+        assert.equal(glyphs.length,0,"counter leaked into row display");
+        assert.equal(portraits.length,Math.min(number,capacity));
+    }
+}
+function previewNodes(page){
+    assert(ui.onScreen && hubContent.children.includes(page),"preview must belong to the open Mod Hub page");
+    const scroll=page.children[0];assert.equal(scroll.name,"ScrollBox");
+    const column=scroll.children[0];assert.equal(column.name,"VerticalBox");
+    const preview=column.children.find(w=>w.name==="SizeBox" && visible(w).some(c=>c.name==="page"));
+    assert(preview,"no embedded preview under the page's SizeBox");
+    const control=column.children.findIndex(w=>visible(w).some(c=>c.name==="Button"));
+    assert(column.children.indexOf(preview)<control,"the preview should appear above the settings controls");
+    return visible(preview);
+}
+function checkEmbeddedPreview(gray){
+    const page=openHub();
+    advance(150);
+    let children=previewNodes(page);
+    verifyVisible(catalog[0],1,"counter",false,children);
+    assert(pageTextureReads>0,"first page failed to render before the local player controller was ready");
+    controllerReady=true;
+    assert.equal(sounds.length,0,"opening the page played a kill sound");
+    assert.equal(panels.length,0,"preview added a top-level viewport panel");
+    select("风格",gray.name);
+    verifyVisible(gray,1,"counter",false,previewNodes(page));
+    select("图标大小","175%");assert.equal(setting("size"),175);
+    children=previewNodes(page);
+    assert(children.some(w=>w.scale===1.75),"embedded preview failed to resize");
+    select("图标大小","150%");assert.equal(setting("size"),150);
+    const realTotal=local().stats.props.TotalKills;
+    for(let count=1;count<=5;count++){
+        const before=sounds.length;
+        click("模拟击杀");advance(175);
+        verifyVisible(gray,count,"counter",false,previewNodes(page));
+        const tier=gray.tiers.filter(t=>t.kills<=count).at(-1);
+        assert.equal(sounds.length,before+1,"each simulated kill should play exactly once");
+        assert.equal(sounds.at(-1),tier.folder+"/sound-50.wav");
+    }
+    assert.equal(local().stats.props.TotalKills,realTotal,"simulated kills changed real stats");
+    select("击杀条展示","平铺");
+    children=previewNodes(page);
+    const row=portraitFiles(children).filter(f=>f.startsWith("media/"));
+    assert(row.length>=2 && row.length<=5,"page row should show recent kills within the preview width");
+    assert(row.at(-1).startsWith(gray.tiers[1].folder+"/"),"row lost the fifth-kill icon");
+    assert(!portraitFiles(children).some(f=>f.startsWith("numbers/")));
+    select("击杀条展示","累加");verifyVisible(gray,5,"counter",false,previewNodes(page));
+    advance(gray.windowMs);click("模拟击杀");advance(175);
+    verifyVisible(gray,1,"counter",false,previewNodes(page));
+    for(let i=0;i<4;i++)click("模拟击杀",false);
+    flush();advance(175);verifyVisible(gray,5,"counter",false,previewNodes(page));
+    // Replace the catalog while the previous page still has an unprocessed click.
+    click("模拟击杀",false);
+    const previous=previewNodes(page),sounded=sounds.length,painted=brushWrites.length;
+    currentCatalog+=" ";advance(2600);flush();
+    assert.equal(sounds.length,sounded,"a retired page played its deferred preview");
+    assert(!brushWrites.slice(painted).some(w=>previous.includes(w)),"retired preview drew after catalog reload");
+    verifyVisible(gray,1,"counter",false,previewNodes(page));
+    assert.equal(setting("runtime").stages.lastKill,undefined,"simulator wrote a real mission hit");
+    closeHub();advance(250);
+    assert.equal(panels.length,0,"closing the Hub left a preview in the game viewport");
+    assert.deepEqual(visiblePortraitsInWorld(),[]);
+}
+const setting=name=>JSON.parse(store.get(saveDir+name+".json"));
+async function run(){
+    store.set(saveDir+"volume.json","50");await start();advance(150);
+    catalogReady=true;advance(2600);assert.equal(registered,1);
+    const gray=style("fate-gray"),dog=style("big-dog"),elf=style("frieren");
+
+    checkEmbeddedPreview(gray);
+    openHub();
+    // Select in the rig and then traverse the actual map hooks, not a direct HUD call.
+    select("风格",gray.name);assert.equal(setting("selected"),gray.id);
+    leaveWorld();const rigSounds=sounds.length;inCave=true;advance(300);arrived();advance(150);
+    assert.equal(sounds.length,rigSounds,"travel or first sample emitted a kill");
+    verifyKill(1,gray,1,50,"counter","import");
+
+    const cavePage=openHub(),realPanel=panels.at(-1),realCount=local().stats.props.TotalKills;
+    click("模拟击杀");click("模拟击杀");advance(175);
+    verifyVisible(gray,2,"counter",false,previewNodes(cavePage));
+    verifyVisible(gray,1,"counter");
+    assert.equal(panels.at(-1),realPanel,"page test replaced the real kill HUD");
+    assert.equal(local().stats.props.TotalKills,realCount);
+    closeHub();verifyVisible(gray,1,"counter");
+
+    // Visit all five real controls in one cave. The active streak must carry across styles.
+    let count=1;
+    for(const theme of [dog,elf,style("00-ds-girl"),style("rimuru-slime"),gray,dog]){
+        const audioBefore=sounds.length;
+        select("风格",theme.name);assert.equal(setting("selected"),theme.id);
+        verifyVisible(theme,count,"counter");
+        assert.equal(sounds.length,audioBefore,"style click replayed the active kill");
+        verifyKill(1,theme,++count,50,"counter");
+    }
+
+    // Changing settings and previewing must not become extra kills or reset the real streak.
+    const beforeToggle=sounds.length;
+    select("累加计数","隐藏");assert.equal(setting("show-count"),false);
+    verifyVisible(dog,count,"counter");
+    verifyVisible(dog,1,"counter",false,previewNodes(cavePage));
+    assert.equal(sounds.length,beforeToggle);
+    verifyKill(1,dog,++count,50,"counter");
+    select("累加计数","显示");verifyVisible(dog,count,"counter");
+    const beforeVisualPreview=sounds.length;
+    select("击杀条展示","平铺");assert.equal(setting("display"),"row");
+    select("图标大小","175%");assert.equal(setting("size"),175);
+    assert.equal(sounds.length,beforeVisualPreview,"size or layout preview played sound");
+    verifyVisible(dog,count,"row");
+    assert(rendered().some(w=>w.scale===1.75),"on-screen row did not resize");
+    select("击杀音量","40%");assert.equal(setting("volume"),40);
+    click("试听");
+    verifyKill(3,dog,count+=3,40,"row");
+    assert(rendered().some(w=>w.scale===1.75),"row scale not applied");
+    select("击杀条展示","累加");assert.equal(setting("display"),"counter");
+    select("图标大小","150%");assert.equal(setting("size"),150);
+    verifyVisible(dog,count,"counter");
+    assert(rendered().some(w=>w.scale===1.5),"on-screen counter did not resize");
+    verifyKill(1,dog,++count,40,"counter");
+    assert(rendered().some(w=>w.scale===1.5),"counter scale not applied");
+
+    select("击杀音量","0%");assert.equal(setting("volume"),0);
+    const silent=sounds.length;click("试听");assert.equal(sounds.length,silent);
+    verifyKill(1,dog,++count,0,"counter");
+    select("击杀音量","100%");verifyKill(1,dog,++count,100,"counter");
+    // A still-valid detached widget must be recreated on the next real kill.
+    const detached=panels.at(-1);detached.onScreen=false;
+    verifyKill(1,dog,++count,100,"counter");assert.notEqual(panels.at(-1),detached);
+    advance(3600);verifyKill(1,dog,1,100,"counter");
+
+    // A click immediately before travel must persist even when the old page's preview timer is delayed.
+    select("累加计数","隐藏",false);
+    select("风格",elf.name,false);assert.equal(setting("selected"),elf.id);
+    select("击杀音量","90%",false);assert.equal(setting("volume"),90);
+    select("击杀条展示","平铺",false);assert.equal(setting("display"),"row");
+    select("图标大小","175%",false);assert.equal(setting("size"),175);
+    const pending=sounds.length;leaveWorld();inCave=false;advance(250);arrived();advance(150);
+    const brushBefore=brushWrites.length;flush();
+    assert.equal(sounds.length,pending,"expired cave preview played on the rig");
+    const nextPage=rigActor.props.StylePages[0];
+    assert(brushWrites.slice(brushBefore).every(w=>contains(nextPage,w)),
+        "a travel timer drew outside the new rig settings page");
+    verifyKill(1,elf,1,90,"row","brush");
+
+    // Also cover a real restart with persisted values after proving all real-time changes.
+    await start();advance(3000);
+    verifyKill(1,elf,1,90,"row");
+    assert(rendered().some(w=>w.scale===1.75));
+    assert.equal(setting("show-count"),false);
+    // A silent AddToViewport rejection must recover, even while a missing counter glyph requires text.
+    select("击杀条展示","累加");
+    verifyVisible(elf,1,"counter");select("累加计数","显示");
+    leaveWorld();inCave=true;advance(250);arrived();advance(150);
+    flush(); // complete the new page's initial render before injecting a mission glyph failure
+    missGlyph=true;verifyKill(1,elf,1,90,"counter","attach",true);
+    assert.equal(missGlyph,false,"fallback didn't encounter the missing glyph");
+    assert.match(setting("runtime").stages.numbers,/Using text counter/);
+
+    // Refreshing a live feedback cannot restart its original display timer, even when changing layout.
+    const endsAt=panels.at(-1).attachedAt+Math.max(900,elf.tiers[0].ms.reduce((a,b)=>a+b,0));
+    openHub();advance(endsAt-100-now);verifyVisible(elf,1,"counter",true);
+    select("风格",dog.name);select("图标大小","175%");select("击杀条展示","平铺");
+    verifyVisible(dog,1,"row");
+    advance(101);assert.deepEqual(visiblePortraitsInWorld(),[],"settings extended the real kill's display window");
+
+    // H can replace its settings widget and menu list while its host actor stays alive.
+    closeHub();const priorWidget=ui;
+    host.props.Widget_ModHub=createHubUI();selectHost();
+    assert.notEqual(ui,priorWidget);
+    const nextList=ui.props.MenuItemList;ui.props.MenuItemList=null;
+    advance(2600);ui.props.MenuItemList=nextList;assert.equal(nextList.props.MenuItems.length,0);
+    advance(2600);const replacement=openHub();click("模拟击杀");
+    verifyVisible(dog,1,"row",false,previewNodes(replacement));
+    assert.equal(ui.props.MenuItemList.props.MenuItems.filter(item=>item.props.UserMod===caveActor).length,1,
+        "the replacement widget must have exactly one current mod row");
+
+    closeHub();caveActor.props.StylePages=[];nextList.props.MenuItems=[];
+    advance(2600);assert.equal(openHub(),replacement,"failed to restore page and row on the same menu");
+    assert.equal(nextList.props.MenuItems.length,1);
+    assert.equal(nestedTimers,0,"Mod Hub registered a native timer while handling a native timer");
+
+    console.log("Hub integration passed: embedded preview, simulated streak/reset, hot settings, independent mission HUD, five styles, map travel, first-kill recovery, volume and restart.");
+}
+async function timerCheck(){
+    catalogReady=controllerReady=true;
+    await start();advance(150);advance(150);
+    assert.equal(registered,1,"rig settings page not registered");
+    assert.equal(panels.length,0,"game viewport changed before opening H or killing");
+    // Both hooks can be delivered on the same event-loop tick. No Mod Hub UI is opened.
+    leaveWorld();inCave=true;arrived();advance(150);
+    assert.equal(sounds.length,0,"map transition emitted feedback before the first real kill");
+    const oldTotal=cave.stats.props.TotalKills;
+    for(let i=1;i<=5;i++){
+        cave.stats.props.TotalKills++;advance(150);
+    }
+    advance(175); // finish the normal threshold transition
+    assert.equal(sounds.length,5,
+        "No-H cave test: real stats "+oldTotal+"→"+cave.stats.props.TotalKills+", WAVs "+sounds.length+
+        ", visible portraits "+visiblePortraitsInWorld().length+", nested native timers "+nestedTimers);
+    verifyVisible(catalog[0],5,"counter");
+    assert.equal(nestedTimers,0,"registered a new native timer inside a timer callback");
+    assert.equal(nativeTimers.filter(t=>t.repeats).length,1,"unexpected recurring timers");
+    console.log("No-H map travel: five real kills emitted five WAVs and tier-five portrait, one native interval, zero nested timers.");
+}
+async function hubCheck(){
+    // Keep native timers healthy here: this is an independent check of map-specific H registration.
+    catalogReady=controllerReady=true;
+    await start();advance(150);advance(150);openHub();
+    leaveWorld();inCave=true;arrived();advance(150);advance(150);
+    verifyKill(1,catalog[0],1,100,"counter");
+    const total=cave.stats.props.TotalKills;
+    const page=openHub();click("模拟击杀");advance(175);
+    verifyVisible(catalog[0],1,"counter",false,previewNodes(page));
+    assert.equal(cave.stats.props.TotalKills,total);
+    assert.equal(host,caveHost);assert(rigHost.IsValid());
+    console.log("Independent H check: mission kill reached the viewport and the new cave menu registered a working preview while the old rig host remained available.");
+}
+const test=scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
+test().catch(e=>{console.error(e);process.exitCode=1;});

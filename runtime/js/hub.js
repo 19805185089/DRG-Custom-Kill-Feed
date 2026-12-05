@@ -1,0 +1,165 @@
+import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
+export function createHub({getStyles,getActive,choose,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,preparePreview,clearPagePreview}){
+    let hostId="",menuId="",mod=null,page=null,bindings=[],generation=0,column=null;
+    // The game's timer dispatcher can stop the active interval if a callback adds another timer.
+    // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
+    const pending=new Map();
+    function flush(){
+        if(!pending.size)return;
+        const jobs=Array.from(pending.values());
+        pending.clear();
+        for(const run of jobs)run();
+    }
+    function releaseContents(leavingWorld){
+        generation++;
+        pending.clear();
+        for(const id of bindings){try{UnbindDelegateCallback(id);}catch(_){}}
+        bindings=[];
+        clearPagePreview(leavingWorld);
+    }
+    function reset(leavingWorld=false){
+        releaseContents(leavingWorld);
+        hostId=menuId="";mod=page=column=null;
+    }
+    function makePage(host,pc){
+        page=userWidget(adapter("CSPage"),host,usable(pc)?pc:null);
+        const scroll=widget(page,"ScrollBox");
+        column=widget(page,"VerticalBox");add(scroll,column);__umgSetUserWidgetRoot(page,scroll);
+        fill();
+    }
+    function fill(){
+        const gen=generation;
+        const box=widget(page,"SizeBox");
+        add(column,box);
+        const mount={page,box};
+        const initial=preparePreview("initial",mount);
+        pending.set(box,()=>{
+            if(gen!==generation)return;
+            try{budget(2000,initial);}catch(e){print("[Custom Kill Feed] preview",String(e));}
+        });
+        function bind(control,event,title,commit,previewKind,refresh){
+            const handle=BindDelegateCallback(control,event,(_owner,params)=>{
+                if(gen!==generation)return;
+                try{
+                    // Save immediately so a map change cannot discard a selection.
+                    if(commit && commit(params)===false)return;
+                    const preview=preparePreview(previewKind,mount);
+                    pending.set(control,()=>{
+                        if(gen!==generation)return;
+                        if(refresh)budget(2000,refresh);
+                        budget(2000,preview);
+                    });
+                }catch(e){print("[Custom Kill Feed] "+title,String(e));}
+            });
+            if(!(handle>=0))throw Error("Could not bind "+title);
+            bindings.push(handle);
+        }
+        function action(parent,title,kind){
+            const button=widget(page,"Button"),text=widget(page,"TextBlock");
+            game(text,"SetText",title);add(button,text);add(parent,button);
+            bind(button,"OnClicked",title,null,kind);
+        }
+        function dropdown(title,options,value,change,kind,refresh){
+            const line=widget(page,"HorizontalBox"),label=widget(page,"TextBlock");
+            const caption=widget(page,"SizeBox"),fieldBox=widget(page,"SizeBox");
+            const combo=widget(page,"ComboBoxString");
+            game(label,"SetText",title);
+            game(caption,"SetWidthOverride",128);game(fieldBox,"SetMinDesiredWidth",160);
+            add(caption,label);add(fieldBox,combo);add(line,caption);add(line,fieldBox);add(column,line);
+            const byLabel=new Map();
+            for(const [key,text] of options){
+                byLabel.set(text,key);game(combo,"AddOption",text);
+                if(key===value())game(combo,"SetSelectedOption",text);
+            }
+            bind(combo,"OnSelectionChanged",title,params=>{
+                const text=params && params[0];
+                if(!byLabel.has(text) || byLabel.get(text)===value())return false;
+                change(byLabel.get(text));
+            },kind,refresh);
+            return line;
+        }
+
+        const styles=getStyles(),names=new Set(),duplicates=new Set();
+        for(const style of styles){
+            if(names.has(style.name))duplicates.add(style.name);
+            names.add(style.name);
+        }
+        // Include the folder ID if two imported packs have the same display name.
+        const styleOptions=styles.map(s=>[s.id,duplicates.has(s.name)?s.name+" ("+s.id+")":s.name]);
+        dropdown("风格",styleOptions,()=>getActive() && getActive().id,choose,"style");
+
+        const syncNumbers=()=>game(numbersLine,"SetVisibility",getLayout()==="row"?1:0);
+        dropdown("击杀条展示",[["row","平铺"],["counter","累加"]],getLayout,changeLayout,"visual",syncNumbers);
+        const numbersLine=dropdown("累加计数",[[true,"显示"],[false,"隐藏"]],getNumbers,changeNumbers,"visual");
+        syncNumbers();
+        function percentages(min,max,step){
+            const options=[];
+            for(let n=min;n<=max;n+=step)options.push([n,n+"%"]);
+            return options;
+        }
+        dropdown("图标大小",percentages(50,250,25),getScale,changeScale,"visual");
+        dropdown("击杀音量",percentages(0,100,10),getVolume,changeVolume,"sound");
+        const actions=widget(page,"HorizontalBox");add(column,actions);
+        action(actions,"模拟击杀 +1","hit");action(actions,"试听","sound");
+    }
+    function currentHost(pc,lib){
+        const candidate=instance("Mod_ModHub_C");
+        if(!usable(candidate))return null;
+        // Only use the enumerated actor to resolve the class. The old rig actor can
+        // remain a valid UObject while a different Mod Hub owns the cave menu.
+        const engine=instance("GameEngine");
+        const viewport=usable(engine)?field(engine,"GameViewport"):null;
+        const world=usable(viewport)?viewport:pc;
+        if(!usable(world))return null;
+        return game(lib,"GetActorOfClass",world,candidate.GetClass());
+    }
+    return {reset,flush,rebuild(){
+        if(!usable(page)||!usable(column))return;
+        releaseContents(false);
+        game(column,"ClearChildren");fill();
+    },ensure(pc){
+        const lib=StaticFindObject("/Script/Engine.Default__GameplayStatics");
+        const host=currentHost(pc,lib);if(!usable(host))return "Waiting for Mod Hub in current map";
+        const key=identity(host);
+        if(hostId && hostId!==key)reset();
+        hostId=key;
+        const ui=field(host,"Widget_ModHub");
+        if(!usable(ui))return "Waiting for current Mod Hub menu";
+        const list=field(ui,"MenuItemList");
+        if(!usable(mod)){
+            // MintCat creates exactly one of our two level actors. Resolve the full
+            // class path because other mods also name their entry InitCave.
+            for(const name of ["InitSpacerig","InitCave"]){
+                const cls=StaticFindObject("/Game/CrystalStreak/"+name+"."+name+"_C");
+                if(usable(cls)){
+                    const actor=game(lib,"GetActorOfClass",host,cls);
+                    if(usable(actor)){mod=actor;break;}
+                }
+            }
+            if(!usable(mod))return "Waiting for MintCat level actor";
+        }
+        if(!usable(page)){
+            try{makePage(host,pc);}catch(e){resetPage();throw e;}
+        }
+        const hasMod=()=> (field(host,"RegisteredMods")||[]).some(o=>usable(o)&&identity(o)===identity(mod));
+        const hasRow=()=> (field(list,"MenuItems")||[]).some(item=>{
+            const target=field(item,"UserMod");return usable(target)&&identity(target)===identity(mod);
+        });
+        const pages=field(mod,"StylePages")||[];
+        const pageAssigned=usable(pages[0]) && identity(pages[0])===identity(page);
+        const menu=usable(list)?identity(ui)+"/"+identity(list):null,registered=hasMod();
+        if(menu===menuId && pageAssigned && registered && hasRow())return "Ready";
+        if(!pageAssigned && SetProperty(mod,"StylePages",[page])===false)throw Error("StylePages assignment failed");
+        if(!registered)game(host,"RegisterMod",mod);
+        if(!hasMod())throw Error("Mod Hub has not registered Custom Kill Feed");
+        if(!menu){menuId="";return "Waiting for current Mod Hub menu list";}
+        if(!hasRow())game(ui,"AddModToUI",mod);
+        if(!hasRow())throw Error("Waiting for Custom Kill Feed menu item");
+        try{game(host,"RefreshPages");}catch(e){print("[Custom Kill Feed] Optional page refresh: "+String(e));}
+        menuId=menu;print("[Custom Kill Feed] Mod Hub entry registered");return "Ready";
+    }};
+    function resetPage(){
+        releaseContents(false);
+        page=column=null;
+    }
+}

@@ -1,0 +1,313 @@
+const $ = id => document.getElementById(id);
+const decoder = new TextDecoder();
+const player = new Audio();
+const game = counter();
+let styles = [], owned = [], active, kills = 0, chain = 0, last = -Infinity, shown, frameIndex = -1, busy = false;
+const mib = 1024 * 1024;
+
+function requireValue(value, message) { if (!value) throw new Error(message); }
+function statusLine(message, error=false) {
+  $("result").textContent = message;
+  $("result").classList.toggle("error", error);
+}
+function unpack(bytes, tier=false) {
+  const seen = new Set();
+  let total = 0;
+  const limit = tier ? 32*mib : 256*mib;
+  requireValue(bytes.length <= (tier ? 34*mib : limit), "压缩包超过大小限制");
+  return fflate.unzipSync(bytes, {filter(entry) {
+    const name=entry.name;
+    requireValue(!seen.has(name), "包内文件重复 "+name);
+    seen.add(name);
+    requireValue(seen.size<=12000 && !name.split(/[\\/]/).includes(".."), "文件目录无效");
+    total += entry.originalSize;
+    requireValue(total<=limit, "展开大小超过限制");
+    return tier || /(?:^|\/)(?:style\.json|counter\.png)$|\.webpack$/.test(name);
+  }});
+}
+function get(map, name) {
+  requireValue(Object.hasOwn(map,name), "缺少文件 "+name);
+  return map[name];
+}
+function json(map,name) { return JSON.parse(decoder.decode(get(map,name))); }
+function blobURL(bytes, type, urls) {
+  const url=URL.createObjectURL(new Blob([bytes],{type}));
+  urls.push(url);
+  return url;
+}
+function checkWave(bytes) {
+  const v = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const tag = i => decoder.decode(bytes.subarray(i,i+4));
+  requireValue(bytes.length>=12 && tag(0)==="RIFF" && tag(8)==="WAVE" && v.getUint32(4,true)+8===bytes.length,"WAV 文件头错误");
+  let channels=0,rate=0,length=0;
+  for(let i=12;i+8<=bytes.length;) {
+    const type=tag(i),n=v.getUint32(i+4,true); i+=8;
+    requireValue(i+n<=bytes.length,"WAV 数据截断");
+    if(type==="fmt ") {
+      requireValue(n>=16 && v.getUint16(i,true)===1 && v.getUint16(i+14,true)===16,"需要 PCM16 WAV");
+      channels=v.getUint16(i+2,true); rate=v.getUint32(i+4,true);
+    }
+    if(type==="data") length=n;
+    i+=n+(n%2);
+  }
+  requireValue([1,2].includes(channels) && rate>=8000 && rate<=48000 && length>0 && length%(2*channels)===0 && length<=3*rate*channels*2,"WAV 声道、采样率或时长超出范围");
+}
+async function imageInfo(bytes,type,isFrame=false) {
+  if(isFrame || type==="image/png") requireValue(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71,"PNG 签名无效");
+  if(type==="image/webp") requireValue(decoder.decode(bytes.subarray(0,4))==="RIFF" && decoder.decode(bytes.subarray(8,12))==="WEBP","WebP 签名无效");
+  const im=await createImageBitmap(new Blob([bytes],{type}));
+  const {width,height}=im; im.close();
+  if(isFrame) requireValue(width===height && (width===256 || width===512),"运行帧应为 256 × 256 或 512 × 512 PNG");
+  return width;
+}
+async function readTier(bytes,kills,urls) {
+  const entries=unpack(bytes,true), spec=json(entries,"tier.json"), ms=spec.frameMs;
+  requireValue(spec.version===1 && ["icon.png","icon.webp"].includes(spec.icon) && Array.isArray(ms) && ms.length>=1 && ms.length<=90 && Object.keys(entries).length===ms.length+3,"tier.json 或包内文件数错误");
+  requireValue(ms.every(n=>Number.isInteger(n) && n>=10 && n<=10000),"帧时长应为 10–10000 毫秒");
+  await imageInfo(get(entries,spec.icon),spec.icon.endsWith("png")?"image/png":"image/webp");
+  const frames=[];
+  let frameSize=0;
+  for(let i=0;i<ms.length;i++) {
+    const bytes=get(entries,"frames/"+String(i).padStart(3,"0")+".png");
+    const width=await imageInfo(bytes,"image/png",true);
+    requireValue(!frameSize || frameSize===width,"同一档的运行帧尺寸须一致");
+    frameSize=width;
+    frames.push(blobURL(bytes,"image/png",urls));
+  }
+  const wav=get(entries,"sound.wav");checkWave(wav);
+  return {kills,frames,ms,sound:blobURL(wav,"audio/wav",urls),duration:ms.reduce((a,b)=>a+b,0)};
+}
+async function readStyles(map,urls) {
+  const paths=Object.keys(map).filter(k=>/(^|\/)style\.json$/.test(k) && !k.includes("__MACOSX/")).sort();
+  requireValue(paths.length,"找不到 style.json");
+  const result=[];
+  for(const path of paths) {
+    const dir=path.slice(0,-10), m=json(map,path);
+    requireValue(m.version===1 && typeof m.name==="string" && m.name.trim() && Number.isInteger(m.windowMs) && m.windowMs>=100 && m.windowMs<=600000 && Array.isArray(m.tiers) && m.tiers[0]?.kills===1,path+" 的名称、窗口或首档无效");
+    const tiers=[];
+    let previous=0;
+    for(const ref of m.tiers) {
+      requireValue(Number.isSafeInteger(ref.kills) && ref.kills>previous && /^[a-zA-Z0-9_-]+\.webpack$/.test(ref.file),path+" 的阈值或档位文件名无效");
+      previous=ref.kills;
+      try { tiers.push(await readTier(get(map,dir+ref.file),ref.kills,urls)); }
+      catch(e) { throw Error(dir+ref.file+" · "+e.message); }
+    }
+    let digits=defaultCounter;
+    if(Object.hasOwn(map,dir+"counter.png")){
+      const data=map[dir+"counter.png"];
+      requireValue(data.length<=mib && data[0]===137 && data[1]===80 && data[2]===78 && data[3]===71,dir+"counter.png 文件无效");
+      const bmp=await createImageBitmap(new Blob([data],{type:"image/png"}));
+      const valid=bmp.width===352 && bmp.height===48;bmp.close();
+      requireValue(valid,dir+"counter.png 必须是 352 × 48 的 PNG");
+      digits=blobURL(data,"image/png",urls);
+    }
+    result.push({name:m.name,windowMs:m.windowMs,tiers,digits});
+  }
+  return result;
+}
+
+function drawDigits(n){
+  $("combo").replaceChildren(...[...("×"+n)].map(char=>{
+    const glyph=document.createElement("span");glyph.className="glyph";
+    const index=char==="×"?10:Number(char);
+    glyph.style.backgroundImage="url("+JSON.stringify(active.digits||defaultCounter)+")";
+    glyph.style.backgroundPosition=(10*index)+"% 0";return glyph;
+  }));
+  $("combo").setAttribute("aria-label","连杀 "+n);
+}
+let layout="counter",rowCapacity=1,showNumbers=true;
+try{showNumbers=localStorage.getItem("custom-kill-feed.show-count")!=="false";}catch(_){}
+$("numbers").value=showNumbers?"on":"off";
+$("numbers").onchange=()=>{
+  showNumbers=$("numbers").value==="on";
+  try{localStorage.setItem("custom-kill-feed.show-count",String(showNumbers));}catch(_){}
+  applyLayout();
+};
+function applyScale(value){
+  const scale=scalePercent(value);
+  const fit=iconLayout(scale,$("hit").clientWidth);
+  $("hit").style.setProperty("--zoom",String(fit.side/144));
+  $("scale").value=String(scale);$("scaleLabel").textContent=scale+"%";
+  if(rowCapacity!==fit.capacity){
+    rowCapacity=fit.capacity;
+    if(active && layout==="row"){fillRow(chain);frameIndex=-1;}
+  }
+}
+let savedScale;
+try{savedScale=JSON.parse(localStorage.getItem("custom-kill-feed.scale"));}catch(_){}
+applyScale(savedScale);
+$("scale").oninput=()=>{
+  const scale=Number($("scale").value);
+  applyScale(scale);
+  try{localStorage.setItem("custom-kill-feed.scale",String(scale));}catch(_){}
+};
+new ResizeObserver(()=>applyScale(Number($("scale").value))).observe($("hit"));
+try{layout=displayMode(localStorage.getItem("custom-kill-feed.layout"));}catch(_){}
+$("layout").value=layout;
+function fillRow(n) {
+  const tiers=rowTiers(n,active.tiers,rowCapacity);
+  $("killRow").replaceChildren(...tiers.map(tier=>{
+    const img=new Image(); img.alt="";img.src=tier.frames.at(-1);return img;
+  }));
+}
+function applyLayout(){
+  $("hit").classList.toggle("rowMode",layout==="row");
+  $("hit").classList.toggle("hideNumbers",!showNumbers);
+  $("numbersField").hidden=layout==="row";
+  if(!active)return;
+  if(layout==="row"){
+    fillRow(chain);
+    if(chain)shown=active.tiers.filter(t=>t.kills<=chain).at(-1);
+  }else if(chain && shown){drawDigits(chain);}
+  frameIndex=-1;render(performance.now());
+}
+$("layout").onchange=()=>{
+  layout=displayMode($("layout").value);
+  try{localStorage.setItem("custom-kill-feed.layout",layout);}catch(_){}
+  applyLayout();
+};
+function reset() {
+  $("previousIcon").hidden=true; $("icon").style.opacity=1;
+  player.pause(); game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
+  game.sample("preview",0,0,active); delete $("hit").dataset.threshold;
+  $("count").textContent="0"; $("combo").textContent=""; $("remaining").textContent="等待击杀"; $("bar").style.transform="scaleX(0)";
+  $("stageLabel").textContent=active.name+" / 就绪";
+  $("icon").src=active.tiers[0].frames.at(-1); $("icon").classList.remove("gone"); applyLayout();
+}
+function selectStyle(keepStreak=false) {
+  active=styles[Number($("styles").value)];
+  $("detail").textContent=(active.single?"独立档位试听采用 ":"每次击杀刷新 ")+(active.windowMs/1000)+" 秒连杀窗口。";
+  const now=performance.now();
+  if(!keepStreak || !chain || now-last>=active.windowMs){reset();return;}
+  player.pause();
+  shown=active.tiers.filter(t=>t.kills<=chain).at(-1);
+  $("previousIcon").hidden=true; $("icon").style.opacity=1;
+  $("icon").src=shown.frames.at(-1); $("icon").classList.remove("gone");
+  $("stageLabel").textContent=active.name+" / 击杀反馈";
+  $("hit").dataset.threshold=shown.kills;
+  applyLayout();
+}
+function render(now) {
+  if(!active || !Number.isFinite(last)) return;
+  const elapsed=now-last, left=Math.max(0,active.windowMs-elapsed);
+  if(!left && chain) {
+    chain=0; $("killRow").replaceChildren(); $("count").textContent="0"; $("stageLabel").textContent=active.name+" / 连杀结束";
+  }
+  $("remaining").textContent=left ? (left/1000).toFixed(1)+" 秒" : "连杀已结束";
+  $("bar").style.transform="scaleX("+(left/active.windowMs)+")";
+  if(!shown) return;
+  if(!$("previousIcon").hidden){
+    const w=transitionWeight(elapsed);
+    $("previousIcon").style.opacity=1-w;$("icon").style.opacity=w;
+    if(w>=1)$("previousIcon").hidden=true;
+  }
+  if(elapsed>=(layout==="row"?active.windowMs:Math.max(900,shown.duration))) {
+    $("icon").classList.add("gone"); $("combo").textContent=""; shown=null; return;
+  }
+  let acc=0, i=0;
+  while(i<shown.ms.length-1 && elapsed >= (acc+shown.ms[i])) { acc+=shown.ms[i]; i++; }
+  if(i!==frameIndex) {
+    $("icon").src=shown.frames[i];
+    if(layout==="row" && $("killRow").lastElementChild)$("killRow").lastElementChild.src=shown.frames[i];
+    frameIndex=i;
+  }
+}
+function tick(now) { render(now); requestAnimationFrame(tick); }
+requestAnimationFrame(tick);
+$("hit").onclick=()=>{
+  if(!active || busy) return;
+  const now=performance.now(), event=game.sample("preview",++kills,now,active);
+  const blend=shown && chain>0 && event.count>chain && event.tier.kills>shown.kills && now-last<Math.max(900,shown.duration);
+  $("previousIcon").hidden=!blend;
+  if(blend){$("previousIcon").src=$("icon").src;$("previousIcon").style.opacity=1;}
+  $("icon").style.opacity=blend?0:1;
+  chain=event.count; if(layout==="row")fillRow(chain); last=now; shown=event.tier; frameIndex=-1;
+  $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+" / 击杀反馈";
+  $("hit").dataset.threshold=shown.kills;
+  render(now);
+  player.pause(); player.src=shown.sound;
+  player.play().catch(e=>{ if(e.name!=="AbortError") statusLine("音频播放失败 · "+e.message,true); });
+};
+$("volume").oninput=()=>{player.volume=Number($("volume").value)/100; $("volLabel").textContent=$("volume").value+"%";};
+$("reset").onclick=()=>{if(active)reset();};
+$("styles").onchange=()=>selectStyle(true);
+
+async function install(read,label) {
+  if(busy) return;
+  busy=true; $("hit").disabled=$("styles").disabled=true;
+  statusLine("正在检查 "+label+" 的动画帧和音效…");
+  const urls=[];
+  try {
+    const next=await read(urls);
+    player.pause(); styles=next; const old=owned; owned=urls;
+    $("styles").replaceChildren(...styles.map((s,i)=>new Option(s.name,String(i))));
+    selectStyle(); $("builtin").hidden=(label==="内置风格"); old.forEach(url=>URL.revokeObjectURL(url));
+    statusLine(label+" 已通过素材检查 · "+styles.length+" 套风格 · "+styles.reduce((n,s)=>n+s.tiers.length,0)+" 个击杀素材包");
+  } catch(e) {
+    urls.forEach(url=>URL.revokeObjectURL(url));
+    statusLine(label+" 检查失败 · "+e.message,true);
+  } finally {busy=false; $("hit").disabled=$("styles").disabled=!active;}
+}
+function embeddedArchive(){
+  const base64=$("assets").textContent.trim();
+  if(typeof Uint8Array.fromBase64==="function")return Uint8Array.fromBase64(base64);
+  const raw=atob(base64),bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  return bytes;
+}
+function builtIn() {
+  return install(urls=>readStyles(unpack(embeddedArchive()),urls),"内置风格");
+}
+async function readFiles(files,urls) {
+  if(files.length===1 && !files[0].path.includes("/")) {
+    const f=files[0].file;
+    requireValue(f.size<=256*mib,"文件超过 256 MiB");
+    const bytes=new Uint8Array(await f.arrayBuffer());
+    if(/\.webpack$/i.test(f.name)) return [{name:f.name,windowMs:3500,single:true,tiers:[await readTier(bytes,1,urls)]}];
+    if(/\.zip$/i.test(f.name)) return readStyles(unpack(bytes),urls);
+  }
+  const map=Object.create(null);
+  let size=0;
+  for(const {path,file} of files) {
+    if(!/(^|\/)(?:style\.json|counter\.png)$|\.webpack$/.test(path)) continue;
+    size+=file.size; requireValue(size<=256*mib,"目录素材超过 256 MiB");
+    requireValue(!Object.hasOwn(map,path),"目录包含重复路径 "+path);
+    map[path]=new Uint8Array(await file.arrayBuffer());
+  }
+  return readStyles(map,urls);
+}
+async function walk(entry,prefix,list) {
+  if(entry.isFile) {
+    const file=await new Promise((res,rej)=>entry.file(res,rej));
+    list.push({file,path:prefix+entry.name}); return;
+  }
+  const reader=entry.createReader();
+  while(true) {
+    const items=await new Promise((res,rej)=>reader.readEntries(res,rej));
+    if(!items.length) break;
+    for(const item of items) await walk(item,prefix+entry.name+"/",list);
+  }
+}
+for(const [button,input] of [["pick","files"],["pickDir","directory"]]) {
+  $(button).onclick=()=>$(input).click();
+  $(input).onchange=e=>{
+    const files=Array.from(e.target.files,f=>({file:f,path:f.webkitRelativePath||f.name}));
+    if(files.length) install(urls=>readFiles(files,urls),"导入素材");
+    e.target.value="";
+  };
+}
+$("builtin").onclick=builtIn;
+window.addEventListener("dragover",e=>{e.preventDefault(); $("drop").classList.add("over");});
+window.addEventListener("dragleave",e=>{if(!e.relatedTarget) $("drop").classList.remove("over");});
+window.addEventListener("drop",e=>{
+  e.preventDefault(); $("drop").classList.remove("over");
+  const entries=Array.from(e.dataTransfer.items,item=>item.webkitGetAsEntry?.()).filter(Boolean);
+  const flat=Array.from(e.dataTransfer.files,f=>({file:f,path:f.name}));
+  install(async urls=>{
+    const files=[];
+    for(const entry of entries) await walk(entry,"",files);
+    return readFiles(entries.length?files:flat,urls);
+  },"拖入素材");
+});
+builtIn();
+
