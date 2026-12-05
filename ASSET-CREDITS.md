@@ -13,3 +13,12 @@ https://typemoon.wiki.cre.jp/wiki/アッド
 https://pocket.shonenmagazine.com/title/00380/episode/185457
 https://frieren-anime.jp/special/magic/
 https://m.bilibili.com/topic-detail?topic_id=1349178
+
+穿越火线六连杀使用社区整理的六枚星徽和六段男声原采样。逐角点亮的动画为本项目适配。
+https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/494716a4af385d023b9cd69de935bcfdfec23b01/cartoon_preview/kill_icon/cf
+https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/494716a4af385d023b9cd69de935bcfdfec23b01/audio/KillSounds/cf/male
+
+瓦罗兰特外服原皮使用 Anxxity 整理的普通击杀动画、Virojet 整理的分档音效。原作归 Riot Games。保留原适配的五个档位，音效最长三秒。
+https://github.com/Anxxity/valo_kill_banner/tree/5f0abe4ccdf48c86a6a08eb81c968bbae1608519/web/vids/defult
+https://github.com/Virojet/Shell-Shockers-Valorant-Kill-Sounds/tree/cc64d5db85ae7ecc0a7b3b606715df692136a8f7/valorant/default
+https://www.bilibili.com/video/BV1LnWq6oEVo/

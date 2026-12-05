@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "瓦罗兰特 · 外服原皮",
+  "windowMs": 3500,
+  "tiers": [
+    {
+      "kills": 1,
+      "file": "01.webpack"
+    },
+    {
+      "kills": 2,
+      "file": "02.webpack"
+    },
+    {
+      "kills": 3,
+      "file": "03.webpack"
+    },
+    {
+      "kills": 4,
+      "file": "04.webpack"
+    },
+    {
+      "kills": 5,
+      "file": "05.webpack"
+    }
+  ]
+}

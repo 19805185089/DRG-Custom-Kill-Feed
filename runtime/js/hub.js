@@ -30,7 +30,11 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
     function fill(){
         const gen=generation;
         const box=widget(page,"SizeBox");
-        add(column,box);
+        // Each row owns its slot padding so collapsing the counter row also removes its gap.
+        function slotPadding(slot,left,top,right,bottom){
+            game(slot,"SetPadding",{Left:left,Top:top,Right:right,Bottom:bottom});
+        }
+        slotPadding(add(column,box),12,8,12,4);
         const mount={page,box};
         const initial=preparePreview("initial",mount);
         pending.set(box,()=>{
@@ -56,7 +60,9 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
         }
         function action(parent,title,kind){
             const button=widget(page,"Button"),text=widget(page,"TextBlock");
-            game(text,"SetText",title);add(button,text);add(parent,button);
+            game(text,"SetText",title);
+            slotPadding(add(button,text),12,5,12,5);
+            slotPadding(add(parent,button),0,0,8,0);
             bind(button,"OnClicked",title,null,kind);
         }
         function dropdown(title,options,value,change,kind,refresh){
@@ -64,8 +70,14 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
             const caption=widget(page,"SizeBox"),fieldBox=widget(page,"SizeBox");
             const combo=widget(page,"ComboBoxString");
             game(label,"SetText",title);
-            game(caption,"SetWidthOverride",128);game(fieldBox,"SetMinDesiredWidth",160);
-            add(caption,label);add(fieldBox,combo);add(line,caption);add(line,fieldBox);add(column,line);
+            game(caption,"SetWidthOverride",104);
+            game(fieldBox,"SetMinDesiredHeight",34);
+            add(caption,label);add(fieldBox,combo);
+            const labelSlot=add(line,caption);
+            game(labelSlot,"SetVerticalAlignment",2);
+            slotPadding(labelSlot,0,0,12,0);
+            game(add(line,fieldBox),"SetSize",{SizeRule:1,Value:1});
+            slotPadding(add(column,line),16,0,16,title==="风格"?14:8);
             const byLabel=new Map();
             for(const [key,text] of options){
                 byLabel.set(text,key);game(combo,"AddOption",text);
@@ -78,6 +90,12 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
             },kind,refresh);
             return line;
         }
+
+        const actions=widget(page,"HorizontalBox");
+        const actionSlot=add(column,actions);
+        game(actionSlot,"SetHorizontalAlignment",2);
+        slotPadding(actionSlot,12,0,12,18);
+        action(actions,"模拟击杀 +1","hit");action(actions,"试听","sound");
 
         const styles=getStyles(),names=new Set(),duplicates=new Set();
         for(const style of styles){
@@ -99,8 +117,6 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
         }
         dropdown("图标大小",percentages(50,250,25),getScale,changeScale,"visual");
         dropdown("击杀音量",percentages(0,100,10),getVolume,changeVolume,"sound");
-        const actions=widget(page,"HorizontalBox");add(column,actions);
-        action(actions,"模拟击杀 +1","hit");action(actions,"试听","sound");
     }
     function currentHost(pc,lib){
         const candidate=instance("Mod_ModHub_C");

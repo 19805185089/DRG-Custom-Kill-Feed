@@ -448,7 +448,20 @@ async function run(){
     assert.equal(nextList.props.MenuItems.length,1);
     assert.equal(nestedTimers,0,"Mod Hub registered a native timer while handling a native timer");
 
-    console.log("Hub integration passed: embedded preview, simulated streak/reset, hot settings, independent mission HUD, five styles, map travel, first-kill recovery, volume and restart.");
+    select("击杀条展示","累加");
+    for(const [id,top] of [["crossfire-classic",6],["valorant-classic",5]]){
+        const theme=style(id);
+        assert.deepEqual(theme.tiers.map(t=>t.kills),Array.from({length:top},(_,i)=>i+1));
+        select("风格",theme.name);
+        advance(theme.windowMs);
+        for(let n=1;n<=top+1;n++){
+            click("模拟击杀");advance(175);
+            verifyVisible(theme,n,"counter",false,previewNodes(replacement));
+            const tier=theme.tiers[Math.min(n,top)-1];
+            assert.equal(sounds.at(-1),tier.folder+"/sound-90.wav");
+        }
+    }
+    console.log("Hub passed: seven styles, tier overflow, audio, hot settings, map travel and independent HUDs.");
 }
 async function timerCheck(){
     catalogReady=controllerReady=true;

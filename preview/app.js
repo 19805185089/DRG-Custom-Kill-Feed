@@ -10,6 +10,9 @@ function statusLine(message, error=false) {
   $("result").textContent = message;
   $("result").classList.toggle("error", error);
 }
+function styleMember(name) {
+  return /(?:^|\/)(?:style\.json|counter\.png)$|\.(?:webpack|ckf)$|(?:^|\/)Media\/[0-9a-f]{64}\.(?:webp|wav)$/.test(name);
+}
 function unpack(bytes, tier=false) {
   const seen = new Set();
   let total = 0;
@@ -22,7 +25,7 @@ function unpack(bytes, tier=false) {
     requireValue(seen.size<=12000 && !name.split(/[\\/]/).includes(".."), "文件目录无效");
     total += entry.originalSize;
     requireValue(total<=limit, "展开大小超过限制");
-    return tier || /(?:^|\/)(?:style\.json|counter\.png)$|\.webpack$/.test(name);
+    return tier || styleMember(name);
   }});
 }
 function get(map, name) {
@@ -53,11 +56,11 @@ function checkWave(bytes) {
   requireValue([1,2].includes(channels) && rate>=8000 && rate<=48000 && length>0 && length%(2*channels)===0 && length<=3*rate*channels*2,"WAV 声道、采样率或时长超出范围");
 }
 async function imageInfo(bytes,type,isFrame=false) {
-  if(isFrame || type==="image/png") requireValue(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71,"PNG 签名无效");
+  if(type==="image/png") requireValue(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71,"PNG 签名无效");
   if(type==="image/webp") requireValue(decoder.decode(bytes.subarray(0,4))==="RIFF" && decoder.decode(bytes.subarray(8,12))==="WEBP","WebP 签名无效");
   const im=await createImageBitmap(new Blob([bytes],{type}));
   const {width,height}=im; im.close();
-  if(isFrame) requireValue(width===height && (width===256 || width===512),"运行帧应为 256 × 256 或 512 × 512 PNG");
+  if(isFrame) requireValue(width===height && (width===256 || width===512),"运行帧应为 256 × 256 或 512 × 512");
   return width;
 }
 async function readTier(bytes,kills,urls) {
@@ -77,10 +80,37 @@ async function readTier(bytes,kills,urls) {
   const wav=get(entries,"sound.wav");checkWave(wav);
   return {kills,frames,ms,sound:blobURL(wav,"audio/wav",urls),duration:ms.reduce((a,b)=>a+b,0)};
 }
+async function readBuiltinTier(map,library,spec,kills,urls,shared) {
+  const ms=spec.frameMs;
+  requireValue(spec.version===1 && Array.isArray(ms) && ms.length>=1 && ms.length<=90 &&
+    ms.every(n=>Number.isInteger(n) && n>=10 && n<=10000) &&
+    Array.isArray(spec.frames) && spec.frames.length===ms.length,"内置动画清单有误");
+  async function media(key,extension,type){
+    requireValue(typeof key==="string" && /^[0-9a-f]{64}$/.test(key),"共享素材编号无效");
+    const file=library+key+extension;
+    if(!shared.has(file)){
+      const bytes=get(map,file);
+      let side;
+      if(type==="audio/wav")checkWave(bytes);
+      else side=await imageInfo(bytes,type,true);
+      shared.set(file,{url:blobURL(bytes,type,urls),side});
+    }
+    return shared.get(file);
+  }
+  const frames=[];
+  let side;
+  for(const key of spec.frames){
+    const frame=await media(key,".webp","image/webp");
+    requireValue(!side || frame.side===side,"同档帧尺寸不一致");
+    side=frame.side;frames.push(frame.url);
+  }
+  const sound=await media(spec.sound,".wav","audio/wav");
+  return {kills,frames,ms,sound:sound.url,duration:ms.reduce((a,b)=>a+b,0)};
+}
 async function readStyles(map,urls) {
   const paths=Object.keys(map).filter(k=>/(^|\/)style\.json$/.test(k) && !k.includes("__MACOSX/")).sort();
   requireValue(paths.length,"找不到 style.json");
-  const result=[];
+  const result=[], shared=new Map();
   for(const path of paths) {
     const dir=path.slice(0,-10), m=json(map,path);
     requireValue(m.version===1 && typeof m.name==="string" && m.name.trim() && Number.isInteger(m.windowMs) && m.windowMs>=100 && m.windowMs<=600000 && Array.isArray(m.tiers) && m.tiers[0]?.kills===1,path+" 的名称、窗口或首档无效");
@@ -89,7 +119,14 @@ async function readStyles(map,urls) {
     for(const ref of m.tiers) {
       requireValue(Number.isSafeInteger(ref.kills) && ref.kills>previous && /^[a-zA-Z0-9_-]+\.webpack$/.test(ref.file),path+" 的阈值或档位文件名无效");
       previous=ref.kills;
-      try { tiers.push(await readTier(get(map,dir+ref.file),ref.kills,urls)); }
+      try {
+        const file=dir+ref.file, descriptor=file.replace(/\.webpack$/,".ckf");
+        const library=dir.split("/").slice(0,-3).concat("Media","").join("/");
+        const tier=Object.hasOwn(map,descriptor)
+          ? await readBuiltinTier(map,library,json(map,descriptor),ref.kills,urls,shared)
+          : await readTier(get(map,file),ref.kills,urls);
+        tiers.push(tier);
+      }
       catch(e) { throw Error(dir+ref.file+" · "+e.message); }
     }
     let digits=defaultCounter;
@@ -269,7 +306,7 @@ async function readFiles(files,urls) {
   const map=Object.create(null);
   let size=0;
   for(const {path,file} of files) {
-    if(!/(^|\/)(?:style\.json|counter\.png)$|\.webpack$/.test(path)) continue;
+    if(!styleMember(path)) continue;
     size+=file.size; requireValue(size<=256*mib,"目录素材超过 256 MiB");
     requireValue(!Object.hasOwn(map,path),"目录包含重复路径 "+path);
     map[path]=new Uint8Array(await file.arrayBuffer());

@@ -224,7 +224,18 @@ func loadOverlay(dir, override, cache string) (style, error) {
 		if r.Kills <= prev || !safeTier.MatchString(r.File) {
 			return s, errors.New("invalid tier sequence or filename")
 		}
-		t, e := loadTier(locate(r.File), cache, r.Kills)
+		path := locate(r.File)
+		var t tier
+		var e error
+		compact := filepath.Join(dir, strings.TrimSuffix(r.File, ".webpack")+".ckf")
+		// User-installed v1 overrides win. Prefer the current built-in descriptor
+		// over a stale unpacked v1 file left from an older MintCat integration.
+		if _, err := os.Stat(compact); path == filepath.Join(dir, r.File) && err == nil {
+			library := filepath.Join(filepath.Dir(filepath.Dir(dir)), "Media")
+			t, e = loadBuiltinTier(compact, library, r.Kills)
+		} else {
+			t, e = loadTier(path, cache, r.Kills)
+		}
 		if e != nil {
 			return s, fmt.Errorf("%s: %w", r.File, e)
 		}

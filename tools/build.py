@@ -11,6 +11,7 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/"skills/drg-kill-assets/scripts"))
 from build_style import build
+from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
@@ -28,14 +29,15 @@ with tempfile.TemporaryDirectory(dir=dist) as scratch:
                    cwd=root/"packhost",env={**os.environ,"GOOS":"windows","GOARCH":"amd64","CGO_ENABLED":"0"},check=True)
     for source in sorted((root/"styles").iterdir()):
         if (source/"style.json").is_file():
-            build(source,js/"Styles"/source.name)
+            build(source,tmp/"Styles"/source.name)
+    compact_styles(tmp/"Styles",js)
     shutil.copyfile(root/"ASSET-CREDITS.md",js/"ASSET-CREDITS.md")
     with zipfile.ZipFile(tmp/release,"w",zipfile.ZIP_DEFLATED) as z:
         for path in sorted((tmp/"package").rglob("*")):
             if path.is_file():z.write(path,path.relative_to(tmp/"package"))
     with zipfile.ZipFile(tmp/overlay,"w",zipfile.ZIP_DEFLATED) as z:
-        for path in sorted((js/"Styles").rglob("*")):
-            if path.is_file():z.write(path,path.relative_to(js))
+        for path in sorted((tmp/"Styles").rglob("*")):
+            if path.is_file():z.write(path,path.relative_to(tmp))
         z.write(js/"ASSET-CREDITS.md","ASSET-CREDITS.md")
     preview=root/"preview"
     page=(preview/"index.template.html").read_text(encoding="utf-8")
@@ -45,7 +47,7 @@ with tempfile.TemporaryDirectory(dir=dist) as scratch:
         "@COUNTER@":"\n".join((js/f).read_text(encoding="utf-8").replace("export function","function") for f in ("streak.js","feedback.js")),
         "@APP@":(preview/"app.js").read_text(encoding="utf-8"),
         "@DIGITS@":base64.b64encode((js/"default-counter.png").read_bytes()).decode(),
-        "@STYLES@":base64.b64encode((tmp/overlay).read_bytes()).decode()
+        "@STYLES@":base64.b64encode((tmp/release).read_bytes()).decode()
     }.items():
         if page.count(token)!=1:raise ValueError("Missing or duplicate token "+token)
         page=page.replace(token,value)
