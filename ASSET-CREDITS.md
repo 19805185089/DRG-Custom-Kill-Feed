@@ -22,3 +22,8 @@ https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/494716a4af385d023b9cd69de9
 https://github.com/Anxxity/valo_kill_banner/tree/5f0abe4ccdf48c86a6a08eb81c968bbae1608519/web/vids/defult
 https://github.com/Virojet/Shell-Shockers-Valorant-Kill-Sounds/tree/cc64d5db85ae7ecc0a7b3b606715df692136a8f7/valorant/default
 https://www.bilibili.com/video/BV1LnWq6oEVo/
+
+外服原皮和混沌使用 Kingdom Archives 收录的透明徽章图层。外服的扫光与粒子来自上述 Anxxity 动画。混沌的紫色飞溅、电弧、中央红纹和六档音效来自 a泪雨倾城 的紫色原版演示。
+https://kingdomarchive.com/killbanners?banner=default
+https://kingdomarchive.com/killbanners?banner=preludetochaos
+https://www.bilibili.com/video/BV1xxbj6hEiy/
