@@ -1,5 +1,6 @@
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
-export function createHub({getStyles,getActive,choose,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,preparePreview,clearPagePreview}){
+import {minVerticalOffset,maxVerticalOffset,verticalOffsetStep,verticalOffsetLabel} from "./feedback.js";
+export function createHub({getStyles,getActive,choose,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
     // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
@@ -112,6 +113,9 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
             return options;
         }
         dropdown("图标大小",percentages(50,250,25),getScale,changeScale,"visual");
+        const positions=[];
+        for(let y=minVerticalOffset;y<=maxVerticalOffset;y+=verticalOffsetStep)positions.push([y,verticalOffsetLabel(y)]);
+        dropdown("图标垂直位置",positions,getOffsetY,changeOffsetY,"visual");
         dropdown("击杀音量",percentages(0,100,10),getVolume,changeVolume,"sound");
     }
     function currentHost(pc,lib){

@@ -14,7 +14,7 @@ https://pocket.shonenmagazine.com/title/00380/episode/185457
 https://frieren-anime.jp/special/magic/
 https://m.bilibili.com/topic-detail?topic_id=1349178
 
-穿越火线六连杀使用社区整理的六枚星徽和六段男声原采样。逐角点亮的动画为本项目适配。
+穿越火线使用社区整理的六枚星徽和第 01 至 08 段男声 WAV。前六档逐角点亮。七杀金环、八杀琥珀金星徽及其过渡动画由本项目根据第六枚星徽制作。八杀以上复用第八段男声。公开再分发许可待确认。
 https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/494716a4af385d023b9cd69de935bcfdfec23b01/cartoon_preview/kill_icon/cf
 https://github.com/m4a1deathDawn/Hit_Kill_Sounds/tree/494716a4af385d023b9cd69de935bcfdfec23b01/audio/KillSounds/cf/male
 

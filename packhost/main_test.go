@@ -124,6 +124,21 @@ func TestRejectBrokenStyleAndKeepOthers(t *testing.T) {
 	}
 }
 
+// A full-to-base overlay may leave the old extension on disk.
+func TestCatalogAfterEditionChange(t *testing.T) {
+	root := t.TempDir()
+	for _, id := range []string{"core", "extension"} {
+		makeTestStyle(t, filepath.Join(root, "Styles", id))
+	}
+	if err := os.WriteFile(filepath.Join(root, "bundled-styles.json"), []byte(`["core"]`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	styles, errs := catalog(root)
+	if len(errs) != 0 || len(styles) != 1 || styles[0].id != "core" {
+		t.Fatalf("expected only the current edition's core style, got %d styles and %v", len(styles), errs)
+	}
+}
+
 func TestHighResolutionFrames(t *testing.T) {
 	dir := t.TempDir()
 	makeTestStyleSizes(t, dir, 512, 512)

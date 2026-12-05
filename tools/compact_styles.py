@@ -8,10 +8,9 @@ import json
 import shutil
 
 
-def compact_styles(styles, js):
+def compact_styles(styles, js, encoded):
     library = js / "Media"
-    library.mkdir()
-    encoded = {}
+    library.mkdir(exist_ok=True)
 
     def store(data, suffix):
         key = hashlib.sha256(data).hexdigest()
@@ -26,7 +25,7 @@ def compact_styles(styles, js):
             with Image.open(io.BytesIO(data)) as image:
                 rgba = image.convert("RGBA")
             stream = io.BytesIO()
-            rgba.save(stream, "WEBP", lossless=True, exact=True, method=4)
+            rgba.save(stream, "WEBP", lossless=True, exact=True, method=5, quality=100)
             payload = stream.getvalue()
             with Image.open(io.BytesIO(payload)) as decoded:
                 if decoded.convert("RGBA").tobytes() != rgba.tobytes():

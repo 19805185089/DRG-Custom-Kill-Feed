@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "穿越火线 · 六连杀",
+  "name": "穿越火线 · 八连杀",
   "windowMs": 3500,
   "tiers": [
     {
@@ -26,6 +26,14 @@
     {
       "kills": 6,
       "file": "06.webpack"
+    },
+    {
+      "kills": 7,
+      "file": "07.webpack"
+    },
+    {
+      "kills": 8,
+      "file": "08.webpack"
     }
   ]
 }

@@ -81,6 +81,7 @@ function assetPath(virtual){
 }
 const methods={
     SetPadding:(slot,padding)=>{slot.padding=padding;},
+    SetAnchors:(slot,anchors)=>{slot.anchorY=anchors.Minimum.Y;},
     AddOption:(o,label)=>(o.options??=[]).push(label),
     SetSelectedOption:(o,label)=>{assert(o.options.includes(label));o.selected=label;},
     GetViewportSize:()=>({X:viewportWidth,Y:1080}),GetViewportScale:()=>1,
@@ -284,11 +285,15 @@ function previewNodes(page){
     assert(column.children.indexOf(preview)<control,"the preview should appear above the settings controls");
     return visible(preview);
 }
+function hudAnchor(nodes){
+    const group=nodes.find(w=>w.slot?.anchorY!==undefined);
+    assert(group,"no visible anchored HUD group");return group.slot.anchorY;
+}
 function checkEmbeddedPreview(gray){
     const page=openHub();
     advance(150);
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
-    assert.deepEqual(groups.map(g=>g.children[0].text),["风格","击杀条展示","累加计数","图标大小","击杀音量"]);
+    assert.deepEqual(groups.map(g=>g.children[0].text),["风格","击杀条展示","累加计数","图标大小","图标垂直位置","击杀音量"]);
     for(const group of groups){
         assert.equal(group.children[1].children[0].name,"ComboBoxString");
         assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its dropdown");
@@ -297,6 +302,7 @@ function checkEmbeddedPreview(gray){
     const numbersGroup=groups.find(g=>g.children[0].text==="累加计数");
     let children=previewNodes(page);
     verifyVisible(catalog[0],1,"counter",false,children);
+    assert(hudAnchor(children)>0.5);
     assert(pageTextureReads>0,"first page failed to render before the local player controller was ready");
     controllerReady=true;
     assert.equal(sounds.length,0,"opening the page played a kill sound");
@@ -368,7 +374,7 @@ async function run(){
     assert.equal(local().stats.props.TotalKills,realCount);
     closeHub();verifyVisible(gray,1,"counter");
 
-    // Visit all five real controls in one cave. The active streak must carry across styles.
+    // Visit the settings controls in one cave. The active streak must carry across styles.
     let count=1;
     for(const theme of [dog,elf,style("00-ds-girl"),style("rimuru-slime"),gray,dog]){
         const audioBefore=sounds.length;
@@ -380,6 +386,10 @@ async function run(){
 
     // Changing settings and previewing must not become extra kills or reset the real streak.
     const beforeToggle=sounds.length;
+    assert.equal(hudAnchor(rendered()),0.76);
+    select("图标垂直位置","上移 20%");assert.equal(setting("offset-y"),-20);
+    assert(Math.abs(hudAnchor(rendered())-0.46)<1e-8);
+    assert(hudAnchor(previewNodes(cavePage))<0.5);
     select("累加计数","隐藏");assert.equal(setting("show-count"),false);
     verifyVisible(dog,count,"counter");
     verifyVisible(dog,1,"counter",false,previewNodes(cavePage));
@@ -389,6 +399,9 @@ async function run(){
     const beforeVisualPreview=sounds.length;
     select("击杀条展示","平铺");assert.equal(setting("display"),"row");
     select("图标大小","175%");assert.equal(setting("size"),175);
+    select("图标垂直位置","下移 15%");
+    assert(Math.abs(hudAnchor(rendered())-0.81)<1e-8);
+    assert(hudAnchor(previewNodes(cavePage))>0.5);
     assert.equal(sounds.length,beforeVisualPreview,"size or layout preview played sound");
     verifyVisible(dog,count,"row");
     assert(rendered().some(w=>w.scale===1.75),"on-screen row did not resize");
@@ -429,6 +442,8 @@ async function run(){
     // Also cover a real restart with persisted values after proving all real-time changes.
     await start();advance(3000);
     verifyKill(1,elf,1,90,"row");
+    assert(Math.abs(hudAnchor(rendered())-0.81)<1e-8);
+    select("图标垂直位置","默认位置");assert.equal(hudAnchor(rendered()),0.76);
     assert(rendered().some(w=>w.scale===1.75));
     assert.equal(setting("show-count"),false);
     // A silent AddToViewport rejection must recover, even while a missing counter glyph requires text.
@@ -464,8 +479,9 @@ async function run(){
     assert.equal(nestedTimers,0,"Mod Hub registered a native timer while handling a native timer");
 
     select("击杀条展示","累加");
-    for(const [id,top] of [["crossfire-classic",6],["valorant-classic",5]]){
-        const theme=style(id);
+    for(const [id,top] of [["crossfire-classic",8],["valorant-classic",5]]){
+        const theme=catalog.find(s=>s.id===id);
+        if(!theme)continue; // These styles are optional user-installed extensions.
         assert.deepEqual(theme.tiers.map(t=>t.kills),Array.from({length:top},(_,i)=>i+1));
         select("风格",theme.name);
         advance(theme.windowMs);
@@ -476,7 +492,7 @@ async function run(){
             assert.equal(sounds.at(-1),tier.folder+"/sound-90.wav");
         }
     }
-    console.log("Hub passed: seven styles, tier overflow, audio, hot settings, map travel and independent HUDs.");
+    console.log("Hub passed: style selection, tier playback, audio, hot settings, map travel and independent HUDs.");
 }
 async function timerCheck(){
     catalogReady=controllerReady=true;

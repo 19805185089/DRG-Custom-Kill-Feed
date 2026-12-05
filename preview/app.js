@@ -170,6 +170,20 @@ function applyScale(value){
     if(active && layout==="row"){fillRow(chain);frameIndex=-1;}
   }
 }
+const offsetInput=$("offsetY");
+offsetInput.min=minVerticalOffset;offsetInput.max=maxVerticalOffset;offsetInput.step=verticalOffsetStep;
+function applyOffset(value){
+  const y=verticalOffset(value);
+  offsetInput.value=String(y);$("offsetLabel").textContent=verticalOffsetLabel(y);
+  $("hit").style.setProperty("--offset-y",y+"px");
+}
+let savedOffset;
+try{savedOffset=JSON.parse(localStorage.getItem("custom-kill-feed.offset-y"));}catch(_){}
+applyOffset(savedOffset);
+offsetInput.oninput=()=>{
+  applyOffset(Number(offsetInput.value));
+  try{localStorage.setItem("custom-kill-feed.offset-y",offsetInput.value);}catch(_){}
+};
 let savedScale;
 try{savedScale=JSON.parse(localStorage.getItem("custom-kill-feed.scale"));}catch(_){}
 applyScale(savedScale);

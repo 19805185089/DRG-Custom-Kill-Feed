@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -245,10 +246,30 @@ func loadOverlay(dir, override, cache string) (style, error) {
 	return s, nil
 }
 
+// Older installers have no roster. They discover all bundled directories.
+func bundledStyleIDs(root string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(root, "bundled-styles.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	if err := json.Unmarshal(data, &ids); err != nil {
+		return nil, fmt.Errorf("bundled style list: %w", err)
+	}
+	return ids, nil
+}
+
 func catalog(root string) ([]style, []error) {
 	return catalogWithCache(root, filepath.Join(root, "Cache"))
 }
 func catalogWithCache(root, cache string) ([]style, []error) {
+	bundled, err := bundledStyleIDs(root)
+	if err != nil {
+		return nil, []error{err}
+	}
 	dirs, err := os.ReadDir(filepath.Join(root, "Styles"))
 	if err != nil {
 		return nil, []error{err}
@@ -256,7 +277,7 @@ func catalogWithCache(root, cache string) ([]style, []error) {
 	var out []style
 	var errs []error
 	for _, d := range dirs {
-		if !d.IsDir() {
+		if !d.IsDir() || (bundled != nil && !slices.Contains(bundled, d.Name())) {
 			continue
 		}
 		s, e := loadStyle(filepath.Join(root, "Styles", d.Name()), cache)

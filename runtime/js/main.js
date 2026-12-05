@@ -3,14 +3,14 @@ import {counter,tierForCount} from "./streak.js";
 import {createHUD} from "./hud.js";
 import {createHub} from "./hub.js";
 
-import {volumeStep,displayMode,scalePercent} from "./feedback.js";
+import {volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
 const dir=getGameDirectory()+"/Saved/SaveGames/Mods/Custom Kill Feed";
-let volume=100,layout="counter",scale=150,showNumbers=true,feedbackRevision=0;
+let volume=100,layout="counter",scale=150,offsetY=defaultVerticalOffset,showNumbers=true,feedbackRevision=0;
 let playerRef=null,styles=[],active=null,pc=null,travel=false,lastLookup=0,lastPoll=0,lastHub=0,lastCatalog=0;
 let fingerprint="",lastMessage="",lastReport=0;
 const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
-const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers);
+const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers,()=>offsetY);
 const hud=makeHUD(),pageHUD=makeHUD(),chain=counter();
 function readSetting(file, fallback, normalize){
     if(editedSettings.has(file))return fallback;
@@ -20,6 +20,7 @@ function readSetting(file, fallback, normalize){
     }catch(_){return fallback;}
 }
 function loadSettings(){
+    offsetY=readSetting("offset-y.json",offsetY,verticalOffset);
     volume=readSetting("volume.json",volume,volumeStep);
     layout=readSetting("display.json",layout,displayMode);
     showNumbers=readSetting("show-count.json",showNumbers,value=>value!==false);
@@ -39,6 +40,7 @@ function saveSetting(file,value){
     pendingSettings.set(file,value);
     flushSettings();
 }
+function changeOffsetY(value){offsetY=verticalOffset(value);saveSetting("offset-y.json",offsetY);}
 function changeNumbers(value){showNumbers=value;saveSetting("show-count.json",value);}
 function changeScale(value){scale=scalePercent(value);saveSetting("size.json",scale);}
 function changeLayout(value){layout=displayMode(value);saveSetting("display.json",layout);}
@@ -53,7 +55,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0",message,time:now,active:active&&active.id,volume,layout,scale,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.1",message,time:now,active:active&&active.id,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -96,7 +98,7 @@ const hub=createHub({
     getStyles:()=>styles,getActive:()=>active,choose,
     getVolume:()=>volume,changeVolume,getLayout:()=>layout,changeLayout,
     getScale:()=>scale,changeScale,getNumbers:()=>showNumbers,changeNumbers,
-    preparePreview,clearPagePreview
+    getOffsetY:()=>offsetY,changeOffsetY,preparePreview,clearPagePreview
 });
 function loadCatalog(){
     const raw=readFile(dir+"/catalog.json");

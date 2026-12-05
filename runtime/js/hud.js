@@ -1,11 +1,12 @@
 import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
 import {waveName,transitionWeight,rowTiers,iconLayout} from "./feedback.js";
-export function createHUD(dir,getVolume,getMode,getScale,getNumbers){
+export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     let panel=null,img,label,shown=null,frame=-1,textures=new Map(),folder=null;
     let ownerKey=null,embedded=null;
     let under, fading=false, digits, digitFolder=null, glyphs=[],cells=[];
     let row=null,normal=null,rowImages=[],rowKeys=[],appliedScale=0;
-    let viewportWidth=0,viewportChecked=-Infinity,rowCapacity=1;
+    let counterSlot,rowSlot,appliedAnchorY=null;
+    let viewportWidth=0,viewportHeight=0,viewportChecked=-Infinity,rowCapacity=1;
     function resize(pc,horizontal){
         const now=Date.now();
         if(now-viewportChecked>=1000){
@@ -15,8 +16,9 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers){
                 if(usable(library)){
                     const size=game(library,"GetViewportSize",pc);
                     const dpi=game(library,"GetViewportScale",pc);
-                    if(size && Number.isFinite(size.X) && size.X>0 && Number.isFinite(dpi) && dpi>0)
-                        viewportWidth=size.X/dpi;
+                    if(size && Number.isFinite(size.X) && size.X>0 && Number.isFinite(dpi) && dpi>0){
+                        viewportWidth=size.X/dpi;viewportHeight=size.Y/dpi;
+                    }
                 }
             }catch(_){/* A world changing maps can temporarily have no game viewport. */}
         }
@@ -25,11 +27,24 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers){
         const designWidth=embedded?Math.min(480,viewportWidth||480):0;
         const layout=iconLayout(getScale(),embedded?Math.max(1,designWidth-8):viewportWidth);
         rowCapacity=layout.capacity;
+        const offset=getOffsetY();
+        const contentHeight=horizontal?layout.side:layout.side*168/144;
+        let anchorY=0.66+offset/100;
         if(embedded){
-            const height=Math.ceil(layout.side*(horizontal || !getNumbers()?144:168)/144)+8;
+            // Reserve one preview unit per percentage point of vertical adjustment.
+            const height=Math.ceil(contentHeight)+68;
+            anchorY=0.5+offset/height;
             game(embedded.surface,"SetWidthOverride",designWidth);
             game(embedded.surface,"SetHeightOverride",height);
             game(embedded.box,"SetHeightOverride",height);
+        }else if(offset && viewportHeight>0){
+            const margin=Math.min(0.5,contentHeight/(2*viewportHeight));
+            anchorY=Math.max(margin,Math.min(1-margin,anchorY));
+        }
+        if(appliedAnchorY!==anchorY){
+            const pivot={X:0.5,Y:anchorY};
+            for(const slot of [counterSlot,rowSlot])game(slot,"SetAnchors",{Minimum:pivot,Maximum:pivot});
+            appliedAnchorY=anchorY;
         }
         if(layout.side===appliedScale)return;
         const scale={X:layout.side/144,Y:layout.side/144};
@@ -119,13 +134,13 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers){
         const view=userWidget(adapter("CSPage"),mount?mount.page:pc,usable(pc)?pc:null);
         const canvas=widget(view,"CanvasPanel");
         __umgSetUserWidgetRoot(view,canvas);
-        const box=widget(view,"VerticalBox"),slot=game(canvas,"AddChildToCanvas",box);
-        const pivot={X:0.5,Y:mount?0.5:0.66};
-        game(slot,"SetAnchors",{Minimum:pivot,Maximum:pivot});game(slot,"SetAlignment",{X:0.5,Y:0.5});
-        game(slot,"SetPosition",{X:0,Y:0});game(slot,"SetSize",{X:144,Y:168});
+        const box=widget(view,"VerticalBox");
+        counterSlot=game(canvas,"AddChildToCanvas",box);
+        game(counterSlot,"SetAlignment",{X:0.5,Y:0.5});
+        game(counterSlot,"SetPosition",{X:0,Y:0});game(counterSlot,"SetSize",{X:144,Y:168});
         normal=box;row=widget(view,"HorizontalBox");
-        const rowSlot=game(canvas,"AddChildToCanvas",row);
-        game(rowSlot,"SetAnchors",{Minimum:pivot,Maximum:pivot});game(rowSlot,"SetAlignment",{X:.5,Y:.5});
+        rowSlot=game(canvas,"AddChildToCanvas",row);
+        game(rowSlot,"SetAlignment",{X:.5,Y:.5});
         game(rowSlot,"SetPosition",{X:0,Y:0});game(rowSlot,"SetAutoSize",true);
         img=widget(view,"Image");const size=widget(view,"SizeBox");
         game(size,"SetHeightOverride",144);game(size,"SetWidthOverride",144);
@@ -176,7 +191,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers){
         cells=[];rowImages=[];rowKeys=[];
         const oldPanel=embedded?embedded.fit:panel;
         embedded=panel=img=label=digits=under=row=normal=ownerKey=null;
-        appliedScale=0;viewportWidth=0;viewportChecked=-Infinity;
+        appliedAnchorY=counterSlot=rowSlot=null;appliedScale=0;viewportWidth=viewportHeight=0;viewportChecked=-Infinity;
         try{if(!travel && usable(oldPanel))game(oldPanel,"RemoveFromParent");}catch(_){/* Already detached. */}
     }
     return {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 )
@@ -116,21 +117,27 @@ func prepare(source, saved string) error {
 	if err := migrateLegacy(mods, root); err != nil {
 		issues = append(issues, fmt.Errorf("legacy import (will retry): %w", err))
 	}
-	ids := map[string]bool{}
-	for _, d := range []string{builtin, custom} {
+	// MintCat can overlay a new edition onto an existing installation. Ignore
+	// old bundled folders while continuing to discover player-installed styles.
+	bundled, err := bundledStyleIDs(source)
+	if err != nil {
+		return err
+	}
+	styleRoots := map[string]string{}
+	for _, d := range []string{custom, builtin} {
 		entries, e := os.ReadDir(d)
 		if e != nil {
 			issues = append(issues, e)
 			continue
 		}
 		for _, v := range entries {
-			if v.IsDir() {
-				ids[v.Name()] = true
+			if v.IsDir() && (d == custom || bundled == nil || slices.Contains(bundled, v.Name())) {
+				styleRoots[v.Name()] = filepath.Join(d, v.Name())
 			}
 		}
 	}
 	var names []string
-	for id := range ids {
+	for id := range styleRoots {
 		names = append(names, id)
 	}
 	sort.Strings(names)
@@ -141,13 +148,13 @@ func prepare(source, saved string) error {
 	result := []preparedStyle{}
 	// Release each style's decoded high-resolution frames before loading the next.
 	for _, id := range names {
-		s, e := loadOverlay(filepath.Join(builtin, id), filepath.Join(custom, id), filepath.Join(root, "audio-cache"))
+		s, e := loadOverlay(styleRoots[id], filepath.Join(custom, id), filepath.Join(root, "audio-cache"))
 		if e != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", id, e))
 			continue
 		}
 		out := preparedStyle{ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
-		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), filepath.Join(builtin, s.id))
+		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), styleRoots[id])
 		if glyphErr != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", s.id, glyphErr))
 			counterPath, _ = prepareCounter(root, source)
