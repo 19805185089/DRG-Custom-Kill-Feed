@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import base64
+import html
 import json
 import re
 import os
@@ -21,7 +22,7 @@ dist.mkdir(exist_ok=True)
 release = "Custom-Kill-Feed-MintCat-1.0.1.zip"
 extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.1.zip"
 overlay = "Custom-Kill-Feed-Styles-1.0.1.zip"
-page_name = "连杀验收台.html"
+page_names = {"en": "Kill-Feed-Preview.html", "zh-CN": "连杀验收台.html"}
 
 def write_installer(package, target):
     js = package / "js"
@@ -33,7 +34,8 @@ def write_installer(package, target):
                 archive.write(file, file.relative_to(package))
 
 
-def unpack_extensions(destination, credits):
+def unpack_extensions(destination):
+    notes = []
     destination.mkdir()
     for package in sorted((root / "extensions").glob("*.zip")):
         with zipfile.ZipFile(package) as archive:
@@ -59,56 +61,130 @@ def unpack_extensions(destination, credits):
                     (folder / "counter.png").write_bytes(archive.read(prefix + "counter.png"))
             for name in names:
                 if "/" not in name and name.lower().endswith((".txt", ".md")):
-                    with credits.open("a", encoding="utf-8") as out:
-                        out.write(f"\n\n## {package.stem}\n\n")
-                        out.write(archive.read(name).decode("utf-8-sig"))
+                    notes.append(f"\n\n## {package.stem}\n\n" + archive.read(name).decode("utf-8-sig"))
+    return "".join(notes)
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--variant", choices=("base", "full", "both"), default="both")
-variant = parser.parse_args().variant
-outputs = []
-with tempfile.TemporaryDirectory(dir=dist) as scratch:
-    tmp = Path(scratch)
-    js = tmp/"package/js"
-    shutil.copytree(root/"runtime/js",js,ignore=shutil.ignore_patterns(".*","__pycache__"))
-    for name in ("main.dll","CustomKillFeedHub_P.pak"):
-        shutil.copyfile(root/"runtime"/name,js.parent/name)
-    subprocess.run(["go","build","-trimpath","-ldflags","-s -w -H=windowsgui","-o",str(js/"AssetPrep.exe"),"."],
-                   cwd=root/"packhost",env={**os.environ,"GOOS":"windows","GOARCH":"amd64","CGO_ENABLED":"0"},check=True)
-    for source in sorted((root/"styles").iterdir()):
-        if (source/"style.json").is_file():
-            build(source,tmp/"Styles"/source.name)
-    encoded = {}
-    compact_styles(tmp/"Styles", js, encoded)
-    credits = js/"ASSET-CREDITS.md"
-    shutil.copyfile(root/"ASSET-CREDITS.md", credits)
-    if variant in ("base", "both"):
-        write_installer(js.parent, tmp/release)
-        with zipfile.ZipFile(tmp/overlay,"w",zipfile.ZIP_DEFLATED) as z:
-            for path in sorted((tmp/"Styles").rglob("*")):
-                if path.is_file():z.write(path,path.relative_to(tmp))
-            z.write(js/"ASSET-CREDITS.md","ASSET-CREDITS.md")
-        preview=root/"preview"
-        page=(preview/"index.template.html").read_text(encoding="utf-8")
-        for token, value in {
-            "@LICENSE@":(preview/"vendor/LICENSE-fflate.txt").read_text(encoding="utf-8"),
-            "@FFLATE@":(preview/"vendor/fflate.js").read_text(encoding="utf-8"),
-            "@COUNTER@":"\n".join((js/f).read_text(encoding="utf-8").removeprefix("export ").replace("\nexport ","\n") for f in ("streak.js","feedback.js")),
-            "@APP@":(preview/"app.js").read_text(encoding="utf-8"),
-            "@DIGITS@":base64.b64encode((js/"default-counter.png").read_bytes()).decode(),
-            "@STYLES@":base64.b64encode((tmp/release).read_bytes()).decode()
-        }.items():
-            if page.count(token)!=1:raise ValueError("Missing or duplicate token "+token)
-            page=page.replace(token,value)
-        (tmp/page_name).write_text(page,encoding="utf-8")
-        outputs.extend([release, overlay, page_name])
-    if variant in ("full", "both"):
-        extension_styles = tmp/"extensions"
-        unpack_extensions(extension_styles, credits)
-        compact_styles(extension_styles, js, encoded)
-        write_installer(js.parent, tmp/extended_release)
-        outputs.append(extended_release)
-    for name in outputs:
-        os.replace(tmp/name,dist/name)
-        print(dist/name)
+def localized_manifest(data, style_id, locale):
+    name = locale["styleNames"].get(style_id)
+    if name is None:
+        return data
+    manifest = json.loads(data)
+    manifest["name"] = name
+    return (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def locale_script(locale):
+    messages = {key: value for key, value in locale["messages"].items() if not key.startswith("preview.")}
+    return "const messages = " + json.dumps(messages, ensure_ascii=False) + r""";
+export function tr(key, ...values) {
+    if (!Object.hasOwn(messages, key)) throw Error("Missing translation: " + key);
+    return messages[key].replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]));
+}
+export function verticalOffsetLabel(value, defaultOffset) {
+    if (value === defaultOffset) return tr("defaultOffset");
+    if (value === 0) return tr("zeroOffset");
+    return tr(value < 0 ? "offsetUp" : "offsetDown", Math.abs(value));
+}
+"""
+
+
+def localize_package(js, lang, locale, extra_credits=""):
+    bridge = root / "runtime"
+    if lang != "zh-CN":
+        bridge = bridge / "locales" / lang
+    shutil.copyfile(bridge / "CustomKillFeedHub_P.pak", js.parent / "CustomKillFeedHub_P.pak")
+    (js / "locale.js").write_text(locale_script(locale), encoding="utf-8")
+    for manifest in (js / "Styles").glob("*/style.json"):
+        manifest.write_bytes(localized_manifest(manifest.read_bytes(), manifest.parent.name, locale))
+    credits_file = root / ("ASSET-CREDITS.en.md" if lang == "en" else "ASSET-CREDITS.md")
+    credits = credits_file.read_text(encoding="utf-8")
+    if lang == "en" and extra_credits:
+        credits += (root / "locales/extensions-credits.en.md").read_text(encoding="utf-8")
+    elif extra_credits:
+        credits += extra_credits
+    (js / "ASSET-CREDITS.md").write_text(credits, encoding="utf-8")
+
+
+def write_overlay(target, styles, credits, locale):
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(styles.rglob("*")):
+            if path.name == "style.json":
+                z.writestr(path.relative_to(styles.parent).as_posix(),
+                           localized_manifest(path.read_bytes(), path.parent.name, locale))
+            elif path.is_file():
+                z.write(path, path.relative_to(styles.parent))
+        z.write(credits, "ASSET-CREDITS.md")
+
+
+def write_preview(target, package, js, lang, locale):
+    preview = root / "preview"
+    page = (preview / "index.template.html").read_text(encoding="utf-8")
+    labels = {**locale["messages"], "language": lang}
+    page = re.sub(r"\{\{([a-zA-Z.]+)\}\}", lambda match: html.escape(labels[match[1]]), page)
+    for token, value in {
+        "@LICENSE@": (preview / "vendor/LICENSE-fflate.txt").read_text(encoding="utf-8"),
+        "@FFLATE@": (preview / "vendor/fflate.js").read_text(encoding="utf-8"),
+        "@COUNTER@": "\n".join((js / f).read_text(encoding="utf-8") for f in ("streak.js", "feedback.js")).replace("export ", ""),
+        "@LOCALE@": (js / "locale.js").read_text(encoding="utf-8").replace("export ", ""),
+        "@APP@": (preview / "app.js").read_text(encoding="utf-8"),
+        "@DIGITS@": base64.b64encode((js / "default-counter.png").read_bytes()).decode(),
+        "@STYLES@": base64.b64encode(package.read_bytes()).decode(),
+    }.items():
+        if page.count(token) != 1:
+            raise ValueError("Missing or duplicate token " + token)
+        page = page.replace(token, value)
+    target.write_text(page, encoding="utf-8")
+
+
+def publish(staged, lang):
+    output = dist / lang / staged.name
+    output.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(staged, output)
+    print(output, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--variant", choices=("base", "full", "both"), default="base", help="installer edition (default: base)")
+    parser.add_argument("--lang", choices=(*page_names, "all"), default="en", help="package language (default: en)")
+    args = parser.parse_args()
+    languages = list(page_names) if args.lang == "all" else [args.lang]
+    locales = {lang: json.loads((root / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+               for lang in languages}
+    with tempfile.TemporaryDirectory(dir=dist) as scratch:
+        tmp = Path(scratch)
+        js = tmp / "package/js"
+        shutil.copytree(root / "runtime/js", js, ignore=shutil.ignore_patterns(".*", "__pycache__"))
+        shutil.copyfile(root / "runtime/main.dll", js.parent / "main.dll")
+        subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w -H=windowsgui",
+                        "-o", str(js / "AssetPrep.exe"), "."], cwd=root / "packhost",
+                       env={**os.environ, "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "0"},
+                       check=True)
+        styles = tmp / "Styles"
+        for source in sorted((root / "styles").iterdir()):
+            if (source / "style.json").is_file():
+                build(source, styles / source.name)
+        encoded = {}
+        compact_styles(styles, js, encoded)
+        if args.variant in ("base", "both"):
+            for lang, locale in locales.items():
+                localize_package(js, lang, locale)
+                write_installer(js.parent, tmp / release)
+                write_overlay(tmp / overlay, styles, js / "ASSET-CREDITS.md", locale)
+                write_preview(tmp / page_names[lang], tmp / release, js, lang, locale)
+                for name in (release, overlay, page_names[lang]):
+                    publish(tmp / name, lang)
+
+        if args.variant in ("full", "both"):
+            extension_styles = tmp / "extensions"
+            extra_credits = unpack_extensions(extension_styles)
+            compact_styles(extension_styles, js, encoded)
+            for lang, locale in locales.items():
+                localize_package(js, lang, locale, extra_credits)
+                write_installer(js.parent, tmp / extended_release)
+                publish(tmp / extended_release, lang)
+
+
+if __name__ == "__main__":
+    main()

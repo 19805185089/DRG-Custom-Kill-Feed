@@ -6,12 +6,19 @@ using System.Text;
 
 // Input files are serialized Mod Hub interface skeletons. Keep interface function layouts,
 // generate new package identities, text resources, class names and page storage for this mod.
+// Usage: dotnet run --project runtime/bridge -- SOURCE STAGE [en|zh-CN]
+var language = args.Length > 2 ? args[2] : "zh-CN";
+var pageTitle = language switch {
+    "en" => "Style and Audio",
+    "zh-CN" => "风格与音量",
+    _ => throw new ArgumentException("Unsupported locale: " + language)
+};
 var replacements = new Dictionary<string,string> {
     ["/Game/_ModHub/ChatTranslatorHub"]="/Game/CrystalStreak/CSMod",
     ["/Game/ModHub/Pages/ChatTranslatorPage"]="/Game/CrystalStreak/CSPage",
     ["ChatTranslatorHub"]="CSMod", ["ChatTranslatorPage"]="CSPage", ["TranslatorPages"]="StylePages",
     ["Chat Translator · 聊天翻译"]="Custom Kill Feed", ["Local Chat Translator"]="Custom Kill Feed",
-    ["0.2.3"]="1.0.1", ["Settings"]="风格与音量"
+    ["0.2.3"]="1.0.1", ["Settings"]=pageTitle
 };
 var dir=Path.Combine(args[1],"FSD","Content","CrystalStreak");
 Directory.CreateDirectory(dir);

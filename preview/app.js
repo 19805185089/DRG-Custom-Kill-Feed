@@ -17,19 +17,19 @@ function unpack(bytes, tier=false) {
   const seen = new Set();
   let total = 0;
   const limit = tier ? 32*mib : 256*mib;
-  requireValue(bytes.length <= (tier ? 34*mib : limit), "压缩包超过大小限制");
+  requireValue(bytes.length <= (tier ? 34*mib : limit), tr("zipSize"));
   return fflate.unzipSync(bytes, {filter(entry) {
     const name=entry.name;
-    requireValue(!seen.has(name), "包内文件重复 "+name);
+    requireValue(!seen.has(name), tr("zipDuplicate")+name);
     seen.add(name);
-    requireValue(seen.size<=12000 && !name.split(/[\\/]/).includes(".."), "文件目录无效");
+    requireValue(seen.size<=12000 && !name.split(/[\\/]/).includes(".."), tr("zipPath"));
     total += entry.originalSize;
-    requireValue(total<=limit, "展开大小超过限制");
+    requireValue(total<=limit, tr("zipExpanded"));
     return tier || styleMember(name);
   }});
 }
 function get(map, name) {
-  requireValue(Object.hasOwn(map,name), "缺少文件 "+name);
+  requireValue(Object.hasOwn(map,name), tr("missingFile")+name);
   return map[name];
 }
 function json(map,name) { return JSON.parse(decoder.decode(get(map,name))); }
@@ -41,39 +41,39 @@ function blobURL(bytes, type, urls) {
 function checkWave(bytes) {
   const v = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const tag = i => decoder.decode(bytes.subarray(i,i+4));
-  requireValue(bytes.length>=12 && tag(0)==="RIFF" && tag(8)==="WAVE" && v.getUint32(4,true)+8===bytes.length,"WAV 文件头错误");
+  requireValue(bytes.length>=12 && tag(0)==="RIFF" && tag(8)==="WAVE" && v.getUint32(4,true)+8===bytes.length,tr("wavHeader"));
   let channels=0,rate=0,length=0;
   for(let i=12;i+8<=bytes.length;) {
     const type=tag(i),n=v.getUint32(i+4,true); i+=8;
-    requireValue(i+n<=bytes.length,"WAV 数据截断");
+    requireValue(i+n<=bytes.length,tr("wavTruncated"));
     if(type==="fmt ") {
-      requireValue(n>=16 && v.getUint16(i,true)===1 && v.getUint16(i+14,true)===16,"需要 PCM16 WAV");
+      requireValue(n>=16 && v.getUint16(i,true)===1 && v.getUint16(i+14,true)===16,tr("wavPCM"));
       channels=v.getUint16(i+2,true); rate=v.getUint32(i+4,true);
     }
     if(type==="data") length=n;
     i+=n+(n%2);
   }
-  requireValue([1,2].includes(channels) && rate>=8000 && rate<=48000 && length>0 && length%(2*channels)===0 && length<=3*rate*channels*2,"WAV 声道、采样率或时长超出范围");
+  requireValue([1,2].includes(channels) && rate>=8000 && rate<=48000 && length>0 && length%(2*channels)===0 && length<=3*rate*channels*2,tr("wavLimits"));
 }
 async function imageInfo(bytes,type,isFrame=false) {
-  if(type==="image/png") requireValue(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71,"PNG 签名无效");
-  if(type==="image/webp") requireValue(decoder.decode(bytes.subarray(0,4))==="RIFF" && decoder.decode(bytes.subarray(8,12))==="WEBP","WebP 签名无效");
+  if(type==="image/png") requireValue(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71,tr("pngSignature"));
+  if(type==="image/webp") requireValue(decoder.decode(bytes.subarray(0,4))==="RIFF" && decoder.decode(bytes.subarray(8,12))==="WEBP",tr("webpSignature"));
   const im=await createImageBitmap(new Blob([bytes],{type}));
   const {width,height}=im; im.close();
-  if(isFrame) requireValue(width===height && (width===256 || width===512),"运行帧应为 256 × 256 或 512 × 512");
+  if(isFrame) requireValue(width===height && (width===256 || width===512),tr("frameDimensions"));
   return width;
 }
 async function readTier(bytes,kills,urls) {
   const entries=unpack(bytes,true), spec=json(entries,"tier.json"), ms=spec.frameMs;
-  requireValue(spec.version===1 && ["icon.png","icon.webp"].includes(spec.icon) && Array.isArray(ms) && ms.length>=1 && ms.length<=90 && Object.keys(entries).length===ms.length+3,"tier.json 或包内文件数错误");
-  requireValue(ms.every(n=>Number.isInteger(n) && n>=10 && n<=10000),"帧时长应为 10–10000 毫秒");
+  requireValue(spec.version===1 && ["icon.png","icon.webp"].includes(spec.icon) && Array.isArray(ms) && ms.length>=1 && ms.length<=90 && Object.keys(entries).length===ms.length+3,tr("tierManifest"));
+  requireValue(ms.every(n=>Number.isInteger(n) && n>=10 && n<=10000),tr("frameDuration"));
   await imageInfo(get(entries,spec.icon),spec.icon.endsWith("png")?"image/png":"image/webp");
   const frames=[];
   let frameSize=0;
   for(let i=0;i<ms.length;i++) {
     const bytes=get(entries,"frames/"+String(i).padStart(3,"0")+".png");
     const width=await imageInfo(bytes,"image/png",true);
-    requireValue(!frameSize || frameSize===width,"同一档的运行帧尺寸须一致");
+    requireValue(!frameSize || frameSize===width,tr("frameMismatch"));
     frameSize=width;
     frames.push(blobURL(bytes,"image/png",urls));
   }
@@ -84,9 +84,9 @@ async function readBuiltinTier(map,library,spec,kills,urls,shared) {
   const ms=spec.frameMs;
   requireValue(spec.version===1 && Array.isArray(ms) && ms.length>=1 && ms.length<=90 &&
     ms.every(n=>Number.isInteger(n) && n>=10 && n<=10000) &&
-    Array.isArray(spec.frames) && spec.frames.length===ms.length,"内置动画清单有误");
+    Array.isArray(spec.frames) && spec.frames.length===ms.length,tr("builtinManifest"));
   async function media(key,extension,type){
-    requireValue(typeof key==="string" && /^[0-9a-f]{64}$/.test(key),"共享素材编号无效");
+    requireValue(typeof key==="string" && /^[0-9a-f]{64}$/.test(key),tr("sharedKey"));
     const file=library+key+extension;
     if(!shared.has(file)){
       const bytes=get(map,file);
@@ -101,7 +101,7 @@ async function readBuiltinTier(map,library,spec,kills,urls,shared) {
   let side;
   for(const key of spec.frames){
     const frame=await media(key,".webp","image/webp");
-    requireValue(!side || frame.side===side,"同档帧尺寸不一致");
+    requireValue(!side || frame.side===side,tr("builtinFrameMismatch"));
     side=frame.side;frames.push(frame.url);
   }
   const sound=await media(spec.sound,".wav","audio/wav");
@@ -109,15 +109,15 @@ async function readBuiltinTier(map,library,spec,kills,urls,shared) {
 }
 async function readStyles(map,urls) {
   const paths=Object.keys(map).filter(k=>/(^|\/)style\.json$/.test(k) && !k.includes("__MACOSX/")).sort();
-  requireValue(paths.length,"找不到 style.json");
+  requireValue(paths.length,tr("noManifest"));
   const result=[], shared=new Map();
   for(const path of paths) {
     const dir=path.slice(0,-10), m=json(map,path);
-    requireValue(m.version===1 && typeof m.name==="string" && m.name.trim() && Number.isInteger(m.windowMs) && m.windowMs>=100 && m.windowMs<=600000 && Array.isArray(m.tiers) && m.tiers[0]?.kills===1,path+" 的名称、窗口或首档无效");
+    requireValue(m.version===1 && typeof m.name==="string" && m.name.trim() && Number.isInteger(m.windowMs) && m.windowMs>=100 && m.windowMs<=600000 && Array.isArray(m.tiers) && m.tiers[0]?.kills===1,path+tr("invalidManifest"));
     const tiers=[];
     let previous=0;
     for(const ref of m.tiers) {
-      requireValue(Number.isSafeInteger(ref.kills) && ref.kills>previous && /^[a-zA-Z0-9_-]+\.webpack$/.test(ref.file),path+" 的阈值或档位文件名无效");
+      requireValue(Number.isSafeInteger(ref.kills) && ref.kills>previous && /^[a-zA-Z0-9_-]+\.webpack$/.test(ref.file),path+tr("invalidTier"));
       previous=ref.kills;
       try {
         const file=dir+ref.file, descriptor=file.replace(/\.webpack$/,".ckf");
@@ -132,10 +132,10 @@ async function readStyles(map,urls) {
     let digits=defaultCounter;
     if(Object.hasOwn(map,dir+"counter.png")){
       const data=map[dir+"counter.png"];
-      requireValue(data.length<=mib && data[0]===137 && data[1]===80 && data[2]===78 && data[3]===71,dir+"counter.png 文件无效");
+      requireValue(data.length<=mib && data[0]===137 && data[1]===80 && data[2]===78 && data[3]===71,dir+tr("counterFile"));
       const bmp=await createImageBitmap(new Blob([data],{type:"image/png"}));
       const valid=bmp.width===352 && bmp.height===48;bmp.close();
-      requireValue(valid,dir+"counter.png 必须是 352 × 48 的 PNG");
+      requireValue(valid,dir+tr("counterDimensions"));
       digits=blobURL(data,"image/png",urls);
     }
     result.push({name:m.name,windowMs:m.windowMs,tiers,digits});
@@ -150,7 +150,7 @@ function drawDigits(n){
     glyph.style.backgroundImage="url("+JSON.stringify(active.digits||defaultCounter)+")";
     glyph.style.backgroundPosition=(10*index)+"% 0";return glyph;
   }));
-  $("combo").setAttribute("aria-label","连杀 "+n);
+  $("combo").setAttribute("aria-label",tr("streak")+n);
 }
 let layout="counter",rowCapacity=1,showNumbers=true;
 try{showNumbers=localStorage.getItem("custom-kill-feed.show-count")!=="false";}catch(_){}
@@ -174,7 +174,7 @@ const offsetInput=$("offsetY");
 offsetInput.min=minVerticalOffset;offsetInput.max=maxVerticalOffset;offsetInput.step=verticalOffsetStep;
 function applyOffset(value){
   const y=verticalOffset(value);
-  offsetInput.value=String(y);$("offsetLabel").textContent=verticalOffsetLabel(y);
+  offsetInput.value=String(y);$("offsetLabel").textContent=verticalOffsetLabel(y,defaultVerticalOffset);
   $("hit").style.setProperty("--offset-y",y+"px");
 }
 let savedOffset;
@@ -221,20 +221,20 @@ function reset() {
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
   player.pause(); game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
   game.sample("preview",0,0,active); delete $("hit").dataset.threshold;
-  $("count").textContent="0"; $("combo").textContent=""; $("remaining").textContent="等待击杀"; $("bar").style.transform="scaleX(0)";
-  $("stageLabel").textContent=active.name+" / 就绪";
+  $("count").textContent="0"; $("combo").textContent=""; $("remaining").textContent=tr("waitingKill"); $("bar").style.transform="scaleX(0)";
+  $("stageLabel").textContent=active.name+tr("ready");
   $("icon").src=active.tiers[0].frames.at(-1); $("icon").classList.remove("gone"); applyLayout();
 }
 function selectStyle(keepStreak=false) {
   active=styles[Number($("styles").value)];
-  $("detail").textContent=(active.single?"独立档位试听采用 ":"每次击杀刷新 ")+(active.windowMs/1000)+" 秒连杀窗口。";
+  $("detail").textContent=tr(active.single?"singleWindow":"window",active.windowMs/1000);
   const now=performance.now();
   if(!keepStreak || !chain || now-last>=active.windowMs){reset();return;}
   player.pause();
   shown=active.tiers.filter(t=>t.kills<=chain).at(-1);
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
   $("icon").src=shown.frames.at(-1); $("icon").classList.remove("gone");
-  $("stageLabel").textContent=active.name+" / 击杀反馈";
+  $("stageLabel").textContent=active.name+tr("feedback");
   $("hit").dataset.threshold=shown.kills;
   applyLayout();
 }
@@ -242,9 +242,9 @@ function render(now) {
   if(!active || !Number.isFinite(last)) return;
   const elapsed=now-last, left=Math.max(0,active.windowMs-elapsed);
   if(!left && chain) {
-    chain=0; $("killRow").replaceChildren(); $("count").textContent="0"; $("stageLabel").textContent=active.name+" / 连杀结束";
+    chain=0; $("killRow").replaceChildren(); $("count").textContent="0"; $("stageLabel").textContent=active.name+tr("streakEnded");
   }
-  $("remaining").textContent=left ? (left/1000).toFixed(1)+" 秒" : "连杀已结束";
+  $("remaining").textContent=left ? (left/1000).toFixed(1)+tr("seconds") : tr("streakExpired");
   $("bar").style.transform="scaleX("+(left/active.windowMs)+")";
   if(!shown) return;
   if(!$("previousIcon").hidden){
@@ -273,11 +273,11 @@ $("hit").onclick=()=>{
   if(blend){$("previousIcon").src=$("icon").src;$("previousIcon").style.opacity=1;}
   $("icon").style.opacity=blend?0:1;
   chain=event.count; if(layout==="row")fillRow(chain); last=now; shown=event.tier; frameIndex=-1;
-  $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+" / 击杀反馈";
+  $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+tr("feedback");
   $("hit").dataset.threshold=shown.kills;
   render(now);
   player.pause(); player.src=shown.sound;
-  player.play().catch(e=>{ if(e.name!=="AbortError") statusLine("音频播放失败 · "+e.message,true); });
+  player.play().catch(e=>{ if(e.name!=="AbortError") statusLine(tr("audioError")+e.message,true); });
 };
 $("volume").oninput=()=>{player.volume=Number($("volume").value)/100; $("volLabel").textContent=$("volume").value+"%";};
 $("reset").onclick=()=>{if(active)reset();};
@@ -286,17 +286,17 @@ $("styles").onchange=()=>selectStyle(true);
 async function install(read,label) {
   if(busy) return;
   busy=true; $("hit").disabled=$("styles").disabled=true;
-  statusLine("正在检查 "+label+" 的动画帧和音效…");
+  statusLine(tr("checking",label));
   const urls=[];
   try {
     const next=await read(urls);
     player.pause(); styles=next; const old=owned; owned=urls;
     $("styles").replaceChildren(...styles.map((s,i)=>new Option(s.name,String(i))));
-    selectStyle(); $("builtin").hidden=(label==="内置风格"); old.forEach(url=>URL.revokeObjectURL(url));
-    statusLine(label+" 已通过素材检查 · "+styles.length+" 套风格 · "+styles.reduce((n,s)=>n+s.tiers.length,0)+" 个击杀素材包");
+    selectStyle(); $("builtin").hidden=(label===tr("builtinStyles")); old.forEach(url=>URL.revokeObjectURL(url));
+    statusLine(tr("checked",label,styles.length,styles.reduce((n,s)=>n+s.tiers.length,0)));
   } catch(e) {
     urls.forEach(url=>URL.revokeObjectURL(url));
-    statusLine(label+" 检查失败 · "+e.message,true);
+    statusLine(tr("checkFailed",label,e.message),true);
   } finally {busy=false; $("hit").disabled=$("styles").disabled=!active;}
 }
 function embeddedArchive(){
@@ -307,12 +307,12 @@ function embeddedArchive(){
   return bytes;
 }
 function builtIn() {
-  return install(urls=>readStyles(unpack(embeddedArchive()),urls),"内置风格");
+  return install(urls=>readStyles(unpack(embeddedArchive()),urls),tr("builtinStyles"));
 }
 async function readFiles(files,urls) {
   if(files.length===1 && !files[0].path.includes("/")) {
     const f=files[0].file;
-    requireValue(f.size<=256*mib,"文件超过 256 MiB");
+    requireValue(f.size<=256*mib,tr("fileLimit"));
     const bytes=new Uint8Array(await f.arrayBuffer());
     if(/\.webpack$/i.test(f.name)) return [{name:f.name,windowMs:3500,single:true,tiers:[await readTier(bytes,1,urls)]}];
     if(/\.zip$/i.test(f.name)) return readStyles(unpack(bytes),urls);
@@ -321,8 +321,8 @@ async function readFiles(files,urls) {
   let size=0;
   for(const {path,file} of files) {
     if(!styleMember(path)) continue;
-    size+=file.size; requireValue(size<=256*mib,"目录素材超过 256 MiB");
-    requireValue(!Object.hasOwn(map,path),"目录包含重复路径 "+path);
+    size+=file.size; requireValue(size<=256*mib,tr("dirLimit"));
+    requireValue(!Object.hasOwn(map,path),tr("dirDuplicate")+path);
     map[path]=new Uint8Array(await file.arrayBuffer());
   }
   return readStyles(map,urls);
@@ -343,7 +343,7 @@ for(const [button,input] of [["pick","files"],["pickDir","directory"]]) {
   $(button).onclick=()=>$(input).click();
   $(input).onchange=e=>{
     const files=Array.from(e.target.files,f=>({file:f,path:f.webkitRelativePath||f.name}));
-    if(files.length) install(urls=>readFiles(files,urls),"导入素材");
+    if(files.length) install(urls=>readFiles(files,urls),tr("imported"));
     e.target.value="";
   };
 }
@@ -358,7 +358,7 @@ window.addEventListener("drop",e=>{
     const files=[];
     for(const entry of entries) await walk(entry,"",files);
     return readFiles(entries.length?files:flat,urls);
-  },"拖入素材");
+  },tr("dropped"));
 });
 builtIn();
 

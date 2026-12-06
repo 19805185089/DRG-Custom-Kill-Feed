@@ -11,11 +11,6 @@ export function verticalOffset(value) {
     const rounded=verticalOffsetStep*Math.round(value/verticalOffsetStep);
     return Math.max(minVerticalOffset,Math.min(maxVerticalOffset,rounded));
 }
-export function verticalOffsetLabel(value) {
-    if(value===defaultVerticalOffset)return "默认位置";
-    if(value===0)return "原始位置（0%）";
-    return (value<0?"上移 ":"下移 ")+Math.abs(value)+"%";
-}
 export function waveName(value) {
     const n=volumeStep(value);
     return n===0 ? null : n===100 ? "sound.wav" : "sound-"+n+".wav";

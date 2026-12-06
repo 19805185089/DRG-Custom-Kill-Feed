@@ -1,5 +1,6 @@
+import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
-import {minVerticalOffset,maxVerticalOffset,verticalOffsetStep,verticalOffsetLabel} from "./feedback.js";
+import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,verticalOffsetStep} from "./feedback.js";
 export function createHub({getStyles,getActive,choose,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
@@ -92,7 +93,7 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
         const actionSlot=add(column,actions);
         game(actionSlot,"SetHorizontalAlignment",2);
         slotPadding(actionSlot,12,0,12,18);
-        action(actions,"模拟击杀 +1","hit");action(actions,"试听","sound");
+        action(actions,tr("simulate"),"hit");action(actions,tr("listen"),"sound");
 
         const styles=getStyles(),names=new Set(),duplicates=new Set();
         for(const style of styles){
@@ -101,22 +102,22 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
         }
         // Include the folder ID if two imported packs have the same display name.
         const styleOptions=styles.map(s=>[s.id,duplicates.has(s.name)?s.name+" ("+s.id+")":s.name]);
-        dropdown("风格",styleOptions,()=>getActive() && getActive().id,choose,"style");
+        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style");
 
         const syncNumbers=()=>game(numbersLine,"SetVisibility",getLayout()==="row"?1:0);
-        dropdown("击杀条展示",[["row","平铺"],["counter","累加"]],getLayout,changeLayout,"visual",syncNumbers);
-        const numbersLine=dropdown("累加计数",[[true,"显示"],[false,"隐藏"]],getNumbers,changeNumbers,"visual");
+        dropdown(tr("layout"),[["row",tr("row")],["counter",tr("counter")]],getLayout,changeLayout,"visual",syncNumbers);
+        const numbersLine=dropdown(tr("showCount"),[[true,tr("show")],[false,tr("hide")]],getNumbers,changeNumbers,"visual");
         syncNumbers();
         function percentages(min,max,step){
             const options=[];
             for(let n=min;n<=max;n+=step)options.push([n,n+"%"]);
             return options;
         }
-        dropdown("图标大小",percentages(50,250,25),getScale,changeScale,"visual");
+        dropdown(tr("scale"),percentages(50,250,25),getScale,changeScale,"visual");
         const positions=[];
-        for(let y=minVerticalOffset;y<=maxVerticalOffset;y+=verticalOffsetStep)positions.push([y,verticalOffsetLabel(y)]);
-        dropdown("图标垂直位置",positions,getOffsetY,changeOffsetY,"visual");
-        dropdown("击杀音量",percentages(0,100,10),getVolume,changeVolume,"sound");
+        for(let y=minVerticalOffset;y<=maxVerticalOffset;y+=verticalOffsetStep)positions.push([y,verticalOffsetLabel(y,defaultVerticalOffset)]);
+        dropdown(tr("offset"),positions,getOffsetY,changeOffsetY,"visual");
+        dropdown(tr("volume"),percentages(0,100,10),getVolume,changeVolume,"sound");
     }
     function currentHost(pc,lib){
         const candidate=instance("Mod_ModHub_C");
