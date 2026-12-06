@@ -1,10 +1,11 @@
 import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
 import {waveName,transitionWeight,rowTiers,iconLayout} from "./feedback.js";
 export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
-    let panel=null,img,label,shown=null,frame=-1,textures=new Map(),folder=null;
+    let panel=null,img,label,shown=null,frame=-1,lastCounterTexture=null;
+    const textures=new Map(), frameLimit=128;
     let ownerKey=null,embedded=null;
     let under, fading=false, digits, digitFolder=null, glyphs=[],cells=[];
-    let row=null,normal=null,rowImages=[],rowKeys=[],appliedScale=0;
+    let row=null,normal=null,rowImages=[],appliedScale=0;
     let counterSlot,rowSlot,appliedAnchorY=null;
     let viewportWidth=0,viewportHeight=0,viewportChecked=-Infinity,rowCapacity=1;
     function resize(pc,horizontal){
@@ -52,14 +53,31 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         game(row,"SetRenderScale",scale);
         appliedScale=layout.side;
     }
+    function frameKey(tier,index){
+        return tier.folder+"/"+String(index).padStart(3,"0")+".png";
+    }
+    function frameTexture(pc,key){
+        let tex=textures.get(key);
+        textures.delete(key);
+        if(!usable(tex)){
+            tex=texture(pc,dir+"/"+key);
+            tex.AddToRoot();
+        }
+        textures.set(key,tex);
+        if(textures.size>frameLimit){
+            const oldest=textures.keys().next().value;
+            unroot(textures.get(oldest));
+            textures.delete(oldest);
+        }
+        return tex;
+    }
     function rowImage(pc,i,tier,index){
-        const key=tier.folder+"/"+String(index).padStart(3,"0")+".png";
-        if(rowKeys[i]!==key || !usable(rowImages[i].tex)){
-            const shared=rowKeys.indexOf(key);
-            const cached=shared>=0 && rowImages[shared].tex;
-            const tex=usable(cached)?cached:texture(pc,dir+"/"+key);
-            setBrush(rowImages[i].img,tex,key);
-            rowImages[i].tex=tex;rowKeys[i]=key;
+        const key=frameKey(tier,index);
+        const slot=rowImages[i];
+        if(slot.key!==key || !usable(slot.tex)){
+            const tex=frameTexture(pc,key);
+            setBrush(slot.img,tex,key);
+            slot.tex=tex;slot.key=key;
         }
     }
     function fillRow(pc,tiers,n,tailFrame){
@@ -126,10 +144,6 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         if(!playSoundFile(dir+"/"+path,{async:true}))throw Error("WAV playback rejected: "+path);
         return "Submitted: "+path;
     }
-    function release(){
-        for(const value of textures.values())unroot(value.tex);
-        textures.clear();folder=null;
-    }
     function build(pc,mount){
         const view=userWidget(adapter("CSPage"),mount?mount.page:pc,usable(pc)?pc:null);
         const canvas=widget(view,"CanvasPanel");
@@ -167,12 +181,9 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     function draw(state,idx){
         const t=state.tier;
         if(state.horizontal){rowImage(state.pc,state.tail,t,idx);frame=idx;return;}
-        if(!textures.has(idx)){
-            const path=dir+"/"+t.folder+"/"+String(idx).padStart(3,"0")+".png";
-            const tex=texture(state.pc,path);
-            tex.AddToRoot();textures.set(idx,{tex});
-        }
-        setBrush(img,textures.get(idx).tex,t.folder+" frame "+idx);frame=idx;
+        const key=frameKey(t,idx);
+        const tex=frameTexture(state.pc,key);
+        setBrush(img,tex,key);lastCounterTexture=tex;frame=idx;
     }
     function frameIndex(ms,elapsed){
         let index=0;
@@ -187,8 +198,10 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     function hide(){shown=null;frame=-1;fading=false;if(usable(panel))game(panel,"SetVisibility",1);}
     function reset(travel){
         shown=null;frame=-1;fading=false;
-        clearDigits();release();
-        cells=[];rowImages=[];rowKeys=[];
+        clearDigits();
+        for(const tex of textures.values())unroot(tex);
+        textures.clear();lastCounterTexture=null;
+        cells=[];rowImages=[];
         const oldPanel=embedded?embedded.fit:panel;
         embedded=panel=img=label=digits=under=row=normal=ownerKey=null;
         appliedAnchorY=counterSlot=rowSlot=null;appliedScale=0;viewportWidth=viewportHeight=0;viewportChecked=-Infinity;
@@ -218,10 +231,9 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             const horizontal=getMode()==="row";
             resize(world,horizontal);
             game(normal,"SetVisibility",horizontal?1:3);game(row,"SetVisibility",horizontal?3:1);
-            fading=!!(!demo && !horizontal && previous && !previous.demo && previous.styleId===style.id && !previous.horizontal && n>previous.n && tier.kills>previous.tier.kills && textures.has(frame) && Date.now()<previous.until);
-            if(fading){game(under,"SetBrushFromTexture",textures.get(frame).tex,false);game(under,"SetRenderOpacity",1);}
+            fading=!!(!demo && !horizontal && previous && !previous.demo && previous.styleId===style.id && !previous.horizontal && n>previous.n && tier.kills>previous.tier.kills && usable(lastCounterTexture) && Date.now()<previous.until);
+            if(fading){game(under,"SetBrushFromTexture",lastCounterTexture,false);game(under,"SetRenderOpacity",1);}
             game(under,"SetVisibility",fading?3:1);game(img,"SetRenderOpacity",fading?0:1);
-            if(folder!==tier.folder){release();folder=tier.folder;}
             const duration=tier.ms.reduce((a,b)=>a+b,0);
             const now=Date.now(),timing=options.timing;
             const firstFrame=options.still?tier.ms.length-1:timing?frameIndex(tier.ms,now-timing.start):0;

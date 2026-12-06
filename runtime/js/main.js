@@ -106,7 +106,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.2",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.3",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
