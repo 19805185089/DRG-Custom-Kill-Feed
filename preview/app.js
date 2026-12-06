@@ -3,6 +3,7 @@ const decoder = new TextDecoder();
 const player = new Audio();
 const game = counter();
 let styles = [], owned = [], active, kills = 0, chain = 0, last = -Infinity, shown, frameIndex = -1, busy = false;
+let playback = null;
 const mib = 1024 * 1024;
 
 function requireValue(value, message) { if (!value) throw new Error(message); }
@@ -219,7 +220,7 @@ $("layout").onchange=()=>{
 };
 function reset() {
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
-  player.pause(); game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
+  player.pause(); playback=null; game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
   game.sample("preview",0,0,active); delete $("hit").dataset.threshold;
   $("count").textContent="0"; $("combo").textContent=""; $("remaining").textContent=tr("waitingKill"); $("bar").style.transform="scaleX(0)";
   $("stageLabel").textContent=active.name+tr("ready");
@@ -230,7 +231,7 @@ function selectStyle(keepStreak=false) {
   $("detail").textContent=tr(active.single?"singleWindow":"window",active.windowMs/1000);
   const now=performance.now();
   if(!keepStreak || !chain || now-last>=active.windowMs){reset();return;}
-  player.pause();
+  player.pause(); playback=null;
   shown=active.tiers.filter(t=>t.kills<=chain).at(-1);
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
   $("icon").src=shown.frames.at(-1); $("icon").classList.remove("gone");
@@ -247,16 +248,22 @@ function render(now) {
   $("remaining").textContent=left ? (left/1000).toFixed(1)+tr("seconds") : tr("streakExpired");
   $("bar").style.transform="scaleX("+(left/active.windowMs)+")";
   if(!shown) return;
+  let visualElapsed=elapsed;
+  if(playback){
+    // A newly loaded WAV can take several frames to start advancing.
+    visualElapsed=player.currentSrc===shown.sound ? player.currentTime*1000 : 0;
+    if(playback.endedAt!==null)visualElapsed+=Math.max(0,now-playback.endedAt);
+  }
   if(!$("previousIcon").hidden){
     const w=transitionWeight(elapsed);
     $("previousIcon").style.opacity=1-w;$("icon").style.opacity=w;
     if(w>=1)$("previousIcon").hidden=true;
   }
-  if(elapsed>=(layout==="row"?active.windowMs:Math.max(900,shown.duration))) {
+  if(layout==="row" ? !left : visualElapsed>=Math.max(900,shown.duration)) {
     $("icon").classList.add("gone"); $("combo").textContent=""; shown=null; return;
   }
   let acc=0, i=0;
-  while(i<shown.ms.length-1 && elapsed >= (acc+shown.ms[i])) { acc+=shown.ms[i]; i++; }
+  while(i<shown.ms.length-1 && visualElapsed >= (acc+shown.ms[i])) { acc+=shown.ms[i]; i++; }
   if(i!==frameIndex) {
     $("icon").src=shown.frames[i];
     if(layout==="row" && $("killRow").lastElementChild)$("killRow").lastElementChild.src=shown.frames[i];
@@ -265,6 +272,9 @@ function render(now) {
 }
 function tick(now) { render(now); requestAnimationFrame(tick); }
 requestAnimationFrame(tick);
+player.onended=()=>{
+  if(playback && player.ended)playback.endedAt=performance.now();
+};
 $("hit").onclick=()=>{
   if(!active || busy) return;
   const now=performance.now(), event=game.sample("preview",++kills,now,active);
@@ -275,9 +285,14 @@ $("hit").onclick=()=>{
   chain=event.count; if(layout==="row")fillRow(chain); last=now; shown=event.tier; frameIndex=-1;
   $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+tr("feedback");
   $("hit").dataset.threshold=shown.kills;
-  render(now);
+  const request=playback={endedAt:null};
   player.pause(); player.src=shown.sound;
-  player.play().catch(e=>{ if(e.name!=="AbortError") statusLine(tr("audioError")+e.message,true); });
+  render(now);
+  player.play().catch(e=>{
+    if(playback!==request)return;
+    playback=null;
+    if(e.name!=="AbortError")statusLine(tr("audioError")+e.message,true);
+  });
 };
 $("volume").oninput=()=>{player.volume=Number($("volume").value)/100; $("volLabel").textContent=$("volume").value+"%";};
 $("reset").onclick=()=>{if(active)reset();};
