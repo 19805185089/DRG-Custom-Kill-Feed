@@ -1,7 +1,7 @@
 import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
 import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,verticalOffsetStep} from "./feedback.js";
-export function createHub({getStyles,getActive,choose,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
+export function createHub({getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
     // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
@@ -31,11 +31,23 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
     }
     function fill(){
         const gen=generation;
+        const syncControls=[];
         const box=widget(page,"SizeBox");
         // Each row owns its slot padding so collapsing the counter row also removes its gap.
         function slotPadding(slot,left,top,right,bottom){
             game(slot,"SetPadding",{Left:left,Top:top,Right:right,Bottom:bottom});
         }
+        const toggle=widget(page,"CheckBox"),caption=widget(page,"TextBlock");
+        game(caption,"SetText",tr("enabled"));add(toggle,caption);
+        const toggleSlot=add(column,toggle);
+        game(toggleSlot,"SetHorizontalAlignment",2);slotPadding(toggleSlot,12,5,16,4);
+        game(toggle,"SetIsChecked",getEnabled());
+        syncControls.push(()=>game(toggle,"SetIsChecked",getEnabled()));
+        bind(toggle,"OnCheckStateChanged",tr("enabled"),params=>{
+            const checked=params && params[0];
+            if(typeof checked!=="boolean" || getEnabled()===checked)return false;
+            changeEnabled(checked);
+        },"initial");
         slotPadding(add(column,box),12,8,12,4);
         const mount={page,box};
         const initial=preparePreview("initial",mount);
@@ -81,6 +93,10 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
                 byLabel.set(text,key);game(combo,"AddOption",text);
                 if(key===value())game(combo,"SetSelectedOption",text);
             }
+            syncControls.push(()=>{
+                const entry=options.find(([key])=>key===value());
+                if(entry)game(combo,"SetSelectedOption",entry[1]);
+            });
             bind(combo,"OnSelectionChanged",title,params=>{
                 const text=params && params[0];
                 if(!byLabel.has(text) || byLabel.get(text)===value())return false;
@@ -102,7 +118,7 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
         }
         // Include the folder ID if two imported packs have the same display name.
         const styleOptions=styles.map(s=>[s.id,duplicates.has(s.name)?s.name+" ("+s.id+")":s.name]);
-        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style");
+        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style",()=>{for(const sync of syncControls)sync();syncNumbers();syncMusic();});
 
         const syncNumbers=()=>game(numbersLine,"SetVisibility",getLayout()==="row"?1:0);
         dropdown(tr("layout"),[["row",tr("row")],["counter",tr("counter")]],getLayout,changeLayout,"visual",syncNumbers);
@@ -117,7 +133,22 @@ export function createHub({getStyles,getActive,choose,getVolume,changeVolume,get
         const positions=[];
         for(let y=minVerticalOffset;y<=maxVerticalOffset;y+=verticalOffsetStep)positions.push([y,verticalOffsetLabel(y,defaultVerticalOffset)]);
         dropdown(tr("offset"),positions,getOffsetY,changeOffsetY,"visual");
-        dropdown(tr("volume"),percentages(0,100,10),getVolume,changeVolume,"sound");
+        dropdown(tr("volume"),percentages(0,100,10),getVolume,changeVolume,"cueVolume");
+        const seconds=Array.from({length:20},(_,i)=>[i+1,tr("secondsValue",i+1)]);
+        const policies=[["finish",tr("finishClip")],["interrupt",tr("interruptClip")]];
+        dropdown(tr("maxSeconds"),seconds,getLimit,changeLimit,"visual");
+        dropdown(tr("playMode"),policies,getMode,changeMode,"visual");
+        const musicRows=[];
+        if(styles.some(s=>s.tiers.some(t=>t.musicMs>0))){
+            musicRows.push(dropdown(tr("musicVolume"),percentages(0,100,10),getMusicVolume,changeMusicVolume,"musicVolume"));
+            musicRows.push(dropdown(tr("musicLimit"),seconds,getMusicLimit,changeMusicLimit,"visual"));
+            musicRows.push(dropdown(tr("musicMode"),policies,getMusicMode,changeMusicMode,"visual"));
+        }
+        function syncMusic(){
+            const visible=getActive()?.tiers.some(t=>t.musicMs>0);
+            for(const group of musicRows)game(group,"SetVisibility",visible?0:1);
+        }
+        syncMusic();
     }
     function currentHost(pc,lib){
         const candidate=instance("Mod_ModHub_C");

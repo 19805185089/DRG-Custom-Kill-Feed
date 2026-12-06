@@ -24,6 +24,7 @@ type compactTier struct {
 	Frames  []string
 	FrameMs []int
 	Sound   string
+	Music   string
 }
 
 func readCompactMedia(library, key, suffix string) ([]byte, string, error) {
@@ -66,10 +67,21 @@ func loadBuiltinTier(path, library string, kills int) (tier, error) {
 	if err != nil {
 		return t, err
 	}
-	if !validWave(wav) {
+	t.soundMs = waveDurationMs(wav)
+	if t.soundMs == 0 {
 		return t, errors.New("invalid built-in PCM16 WAV")
 	}
 	t.wave = wavePath
+	if spec.Music != "" {
+		t.music, _, err = readCompactMedia(library, spec.Music, ".wav")
+		if err != nil {
+			return t, err
+		}
+		t.musicMs = waveDurationMs(t.music)
+		if t.musicMs == 0 {
+			return t, errors.New("invalid built-in music WAV")
+		}
+	}
 	var elapsed time.Duration
 	var side int
 	for i, key := range spec.Frames {

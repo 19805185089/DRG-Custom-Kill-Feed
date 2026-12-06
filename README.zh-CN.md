@@ -7,8 +7,10 @@
 ## 安装
 
 1. 退出游戏。在 MintCat 启用 **UE4SS** 并安装 [Mod Hub](https://mod.io/g/drg/m/mod-hub)。
-2. 从 `dist/zh-CN/` 或 `dist/en/` 选一个 MintCat ZIP，添加后应用更改。**基础版**含五套风格，**完整版**额外包含[六套扩展风格](extensions/README.md)。
+2. 从 `dist/zh-CN/` 或 `dist/en/` 选一个 MintCat ZIP，添加后应用更改。**基础版**含五套风格，仓库默认的**完整版**再加[五套扩展](extensions/README.md)。本次 **1.0.2 中文自用版**另加奶蛙大笑、小豆泥和守望先锋，共 13 套。
 3. 在太空钻台或任务中按 **H → Custom Kill Feed → 风格与音量**。点 **模拟击杀 +1** 验证效果。
+
+每套风格独立保存右上角的「开启」、展示和声音设置。短提示音和可选的背景音乐可以同时播放，各自设音量、1～20 秒上限和连杀策略。默认每轨最多播 3 秒，播完当前声轨前跳过该轨的新声音，画面照常更新。守望先锋默认打断短提示音，背景音乐最多播 15 秒。单轨风格只显示短提示音设置。
 
 安装独立风格时，先退出游戏，再把风格包里的 `Styles/` 合并到 `FSD/Saved/SaveGames/Mods/Custom Kill Feed/`。自制风格见[素材格式和打包指南](skills/drg-kill-assets/SKILL.md)。
 
@@ -27,6 +29,7 @@ python tools/build.py --lang zh-CN
 | --- | --- |
 | `python tools/build.py` | 英文基础版，位于 `dist/en/` |
 | `python tools/build.py --lang all --variant both` | 中英两种语言的基础版和完整版 |
+| `python tools/build.py --lang zh-CN --variant full --extra-extension 风格.zip` | 中文完整版加本地风格；多个 ZIP 可重复传入 `--extra-extension` |
 
 打开 `dist/zh-CN/连杀验收台.html` 验证风格。每次点击算一杀，间隔达到 3.5 秒后重新计数。
 

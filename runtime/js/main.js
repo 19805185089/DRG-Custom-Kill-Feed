@@ -3,11 +3,14 @@ import {counter,tierForCount} from "./streak.js";
 import {createHUD} from "./hud.js";
 import {createHub} from "./hub.js";
 
-import {volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
+import {audioDefaults,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
 const dir=getGameDirectory()+"/Saved/SaveGames/Mods/Custom Kill Feed";
 let volume=100,layout="counter",scale=150,offsetY=defaultVerticalOffset,showNumbers=true,feedbackRevision=0;
 let playerRef=null,styles=[],active=null,pc=null,travel=false,lastLookup=0,lastPoll=0,lastHub=0,lastCatalog=0;
 let fingerprint="",lastMessage="",lastReport=0;
+let enabled=true,maxSeconds=3,playMode="finish",musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
+const playing={sound:null,music:null};
+const profiles=new Map();
 const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
 const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers,()=>offsetY);
@@ -19,12 +22,32 @@ function readSetting(file, fallback, normalize){
         return raw ? normalize(JSON.parse(raw)) : fallback;
     }catch(_){return fallback;}
 }
-function loadSettings(){
-    offsetY=readSetting("offset-y.json",offsetY,verticalOffset);
-    volume=readSetting("volume.json",volume,volumeStep);
-    layout=readSetting("display.json",layout,displayMode);
-    showNumbers=readSetting("show-count.json",showNumbers,value=>value!==false);
-    scale=readSetting("size.json",scale,scalePercent);
+function applyProfile(style){
+    const file=profileFile(style);
+    let p=profiles.get(file);
+    if(!p){
+        p=readSetting(file,null,value=>value);
+        if(!p || typeof p!=="object")p={};
+        profiles.set(file,p);
+    }
+    const defaults=audioDefaults(style.id);
+    enabled=p.enabled!==false;
+    musicVolume=volumeStep(p.musicVolume);
+    musicSeconds=Number.isInteger(p.musicSeconds)?Math.min(20,Math.max(1,p.musicSeconds)):defaults.musicSeconds;
+    musicMode=p.musicMode==="interrupt"?"interrupt":"finish";
+    volume=volumeStep(p.volume ?? readSetting("volume.json",100,volumeStep));
+    layout=displayMode(p.layout ?? readSetting("display.json","counter",displayMode));
+    scale=scalePercent(p.scale ?? readSetting("size.json",150,scalePercent));
+    offsetY=verticalOffset(p.offsetY ?? readSetting("offset-y.json",defaultVerticalOffset,verticalOffset));
+    showNumbers=(p.showNumbers ?? readSetting("show-count.json",true,value=>value!==false))!==false;
+    maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):3;
+    playMode=(p.playMode ?? defaults.playMode)==="interrupt"?"interrupt":"finish";
+}
+function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
+function saveProfile(){
+    if(!active)return;
+    const file=profileFile(active),values={enabled,musicVolume,musicSeconds,musicMode,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
+    profiles.set(file,values);saveSetting(file,values);
 }
 function flushSettings(){
     for(const [file,value] of pendingSettings){
@@ -40,31 +63,80 @@ function saveSetting(file,value){
     pendingSettings.set(file,value);
     flushSettings();
 }
-function changeOffsetY(value){offsetY=verticalOffset(value);saveSetting("offset-y.json",offsetY);}
-function changeNumbers(value){showNumbers=value;saveSetting("show-count.json",value);}
-function changeScale(value){scale=scalePercent(value);saveSetting("size.json",scale);}
-function changeLayout(value){layout=displayMode(value);saveSetting("display.json",layout);}
-function changeVolume(value){
-    volume=volumeStep(value);saveSetting("volume.json",volume);
-    if(!volume && typeof stopSound==="function")stopSound();
+function changeOffsetY(value){offsetY=verticalOffset(value);saveProfile();}
+function changeNumbers(value){showNumbers=value;saveProfile();}
+function changeScale(value){scale=scalePercent(value);saveProfile();}
+function changeLayout(value){layout=displayMode(value);saveProfile();}
+function musicCommand(folder="",level=0){
+    const now=Date.now(),cmd={id:now+"-"+(++musicSerial),at:now,folder,volume:level};
+    if(writeFile(dir+"/music-control/command.json",JSON.stringify(cmd))===false)throw Error("Music command could not be written");
 }
-loadSettings();
+function stopTrack(track){
+    if(!playing[track])return;
+    if(track==="music")musicCommand();
+    else if(typeof stopSound==="function")stopSound();
+    playing[track]=null;
+}
+function stopPlayback(){stopTrack("sound");stopTrack("music");}
+function checkPlayback(now){
+    for(const track of ["sound","music"]){
+        const cue=playing[track];if(!cue)continue;
+        const elapsed=now-cue.start;
+        if(elapsed>=cue.duration)playing[track]=null;
+        else if(elapsed>=(track==="music"?musicSeconds:maxSeconds)*1000)stopTrack(track);
+    }
+}
+function changeVolume(value){
+    volume=volumeStep(value);saveProfile();
+    if(!volume)stopTrack("sound");
+}
+function changeLimit(value){maxSeconds=value;saveProfile();checkPlayback(Date.now());}
+function changeMode(value){playMode=value;saveProfile();}
+function changeMusicVolume(value){musicVolume=volumeStep(value);saveProfile();if(!musicVolume)stopTrack("music");}
+function changeMusicLimit(value){musicSeconds=value;saveProfile();checkPlayback(Date.now());}
+function changeMusicMode(value){musicMode=value;saveProfile();}
+function changeEnabled(value){
+    enabled=value;saveProfile();feedbackRevision++;
+    stopPlayback();resetMission();hud.reset(false);clearPagePreview(false);
+    if(enabled && active && !travel)sample(Date.now());
+}
 function stage(key,value){if(stages[key]!==value){stages[key]=value;report(key+": "+value);}}
 function report(message){
     const now=Date.now();
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.1",message,time:now,active:active&&active.id,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.2",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
-    active=picked;saveSetting("selected.json",id);
+    const wasEnabled=enabled;
+    stopPlayback();active=picked;applyProfile(active);
+    if(wasEnabled!==enabled){
+        resetMission();hud.reset(false);clearPagePreview(false);
+        if(enabled && !travel)sample(Date.now());
+    }
+    saveSetting("selected.json",id);
     report("Selected "+id);
 }
-function playTier(tier,diagnostic){
-    try{stages[diagnostic]=hud.preview(tier);}
-    catch(e){stage(diagnostic,"Sound failed: "+String(e));}
+function playTier(tier,diagnostic,force=false,only=null){
+    if(!enabled)return;
+    const now=Date.now();
+    checkPlayback(now);
+    for(const track of ["sound","music"]){
+        if(only && only!==track)continue;
+        const music=track==="music";
+        if(music && !tier.musicMs)continue;
+        const mode=music?musicMode:playMode,level=music?musicVolume:volume;
+        const key=music?diagnostic+"Music":diagnostic;
+        if(!level){stages[key]="Muted";continue;}
+        if(playing[track] && !force && mode==="finish"){stages[key]="Finishing current clip";continue;}
+        try{
+            if(music){musicCommand(tier.folder,level);stages[key]="Submitted: "+tier.folder;}
+            else stages[key]=hud.preview(tier);
+            playing[track]={start:Date.now(),duration:(music?tier.musicMs:tier.soundMs)||Infinity};
+        }catch(e){stage(key,"Sound failed: "+String(e));}
+    }
 }
 // Coalesce only matching preview types; a volume click must not cancel a pending resize.
 let visualRequest=0,soundRequest=0,lastHit=null,demoCount=0,lastDemoAt=-Infinity;
@@ -74,19 +146,21 @@ function clearPagePreview(leavingWorld){
 }
 function preparePreview(kind,mount){
     const revision=feedbackRevision;
-    const visual=kind==="sound"?0:++visualRequest;
-    const sound=["style","sound","hit"].includes(kind)?++soundRequest:0;
+    const audioOnly=["sound","cueVolume","musicVolume"].includes(kind);
+    const visual=audioOnly?0:++visualRequest;
+    const sound=(audioOnly || kind==="style" || kind==="hit")?++soundRequest:0;
     if(kind==="hit" && active){
         const now=Date.now();
         demoCount=now-lastDemoAt>=active.windowMs?1:demoCount+1;
         lastDemoAt=now;
     }
     return ()=>{
-        if(travel || !active)return;
+        if(travel || !active || !enabled)return;
         const now=Date.now(),count=demoCount||1,tier=tierForCount(active.tiers,count);
         const live=lastHit && ((lastHit.timing && now<lastHit.timing.until) || (lastHit.retryAt && now<lastHit.retryUntil));
         if(sound && sound===soundRequest && revision===feedbackRevision && (kind!=="style" || !live))
-            playTier(tier,"previewSound");
+            playTier(kind==="musicVolume" && !tier.musicMs ? active.tiers.find(t=>t.musicMs) || tier : tier,
+                "previewSound",audioOnly || kind==="style",kind==="musicVolume"?"music":kind==="cueVolume"?"sound":null);
         if((kind==="style" || kind==="visual") && revision===feedbackRevision && live && lastHit.timing && !lastHit.retryAt)
             drawMission(now);
         if(!visual || visual!==visualRequest || !usable(mount.page) || !usable(mount.box))return;
@@ -95,7 +169,9 @@ function preparePreview(kind,mount){
     };
 }
 const hub=createHub({
-    getStyles:()=>styles,getActive:()=>active,choose,
+    getStyles:()=>styles,getActive:()=>active,choose,getEnabled:()=>enabled,changeEnabled,
+    getLimit:()=>maxSeconds,changeLimit,getMode:()=>playMode,changeMode,
+    getMusicVolume:()=>musicVolume,changeMusicVolume,getMusicLimit:()=>musicSeconds,changeMusicLimit,getMusicMode:()=>musicMode,changeMusicMode,
     getVolume:()=>volume,changeVolume,getLayout:()=>layout,changeLayout,
     getScale:()=>scale,changeScale,getNumbers:()=>showNumbers,changeNumbers,
     getOffsetY:()=>offsetY,changeOffsetY,preparePreview,clearPagePreview
@@ -107,10 +183,10 @@ function loadCatalog(){
     const data=JSON.parse(raw);
     if(!Array.isArray(data.styles)||!data.styles.length){report("No valid styles: "+JSON.stringify(data.warnings));return;}
     const refreshing=!!fingerprint;
-    if(!refreshing)loadSettings(); // Asset preparation can migrate settings after JS starts.
     const id=active ? active.id : readSetting("selected.json",null,value=>value);
     styles=data.styles;
-    active=styles.find(s=>s.id===id)||styles[0];
+    const previous=active;active=styles.find(s=>s.id===id)||styles[0];
+    if(!previous || previous.id!==active.id){stopPlayback();applyProfile(active);}
     if(refreshing){
         feedbackRevision++;hud.reset(false);
         if(lastHit && lastHit.timing && Date.now()<lastHit.timing.until)drawMission(Date.now());
@@ -170,7 +246,7 @@ function drawMission(now){
     if(firstDisplay || now-diagnosticAt>=3000){diagnosticAt=now;report("Mission kill ×"+hit.count);}
 }
 RegisterLoadMapPreHook(()=>{
-    travel=true;feedbackRevision++;resetMission();
+    stopPlayback();travel=true;feedbackRevision++;resetMission();
     delete stages.lastKill;delete stages.source;delete stages.stats;delete stages.audio;
     stages.hud="Waiting for mission kill";
     try{hub.reset(true);}catch(e){stage("hub","Map reset failed: "+String(e));}
@@ -184,7 +260,8 @@ setInterval(()=>budget(2200,()=>{
         lastCatalog=now;flushSettings();
         try{loadCatalog();}catch(e){report("Catalog: "+e);}
     }
-    if(active && now-lastPoll>=100){lastPoll=now;try{sample(now);}catch(e){stage("stats","Kill source error: "+String(e));}}
+    checkPlayback(now);
+    if(enabled && active && now-lastPoll>=100){lastPoll=now;try{sample(now);}catch(e){stage("stats","Kill source error: "+String(e));}}
     if(lastHit && lastHit.retryAt && now>=lastHit.retryAt){
         if(now<(lastHit.timing?lastHit.timing.until:lastHit.retryUntil))drawMission(now);
         else lastHit.retryAt=0;

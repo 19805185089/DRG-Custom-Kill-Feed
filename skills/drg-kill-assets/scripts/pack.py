@@ -10,16 +10,23 @@ from zipfile import ZipFile, ZIP_STORED
 from PIL import Image
 
 
-def pack(icon, sound, target):
+def validate_audio(sound):
     with wave.open(str(sound), "rb") as wav:
         if not (wav.getcomptype() == "NONE" and wav.getsampwidth() == 2
                 and wav.getnchannels() in (1, 2) and 8000 <= wav.getframerate() <= 48000
-                and 0 < wav.getnframes() <= 3 * wav.getframerate()):
-            raise ValueError("Use PCM16 mono/stereo WAV, 8–48 kHz, up to 3 seconds")
+                and 0 < wav.getnframes() <= 20 * wav.getframerate()):
+            raise ValueError("Use PCM16 mono/stereo WAV, 8–48 kHz, up to 20 seconds")
         expected = wav.getnframes() * wav.getnchannels() * wav.getsampwidth()
         if len(wav.readframes(wav.getnframes())) != expected:
             raise ValueError("Incomplete WAV")
+
+
+def pack(icon, sound, target, music=None):
+    validate_audio(sound)
     items = {}
+    if music is not None:
+        validate_audio(music)
+        items["music.wav"] = music.read_bytes()
     durations = []
     with Image.open(icon) as src:
         if src.format not in ("PNG", "WEBP"):
@@ -62,5 +69,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("icon", "sound", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--music", type=Path)
     args = parser.parse_args()
-    pack(args.icon, args.sound, args.output)
+    pack(args.icon, args.sound, args.output, args.music)

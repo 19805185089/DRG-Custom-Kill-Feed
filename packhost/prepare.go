@@ -14,9 +14,11 @@ import (
 )
 
 type preparedTier struct {
-	Kills  int    `json:"kills"`
-	Folder string `json:"folder"`
-	Ms     []int  `json:"ms"`
+	MusicMs int    `json:"musicMs,omitempty"`
+	SoundMs int    `json:"soundMs"`
+	Kills   int    `json:"kills"`
+	Folder  string `json:"folder"`
+	Ms      []int  `json:"ms"`
 }
 type preparedStyle struct {
 	Counter string         `json:"counter,omitempty"`
@@ -26,13 +28,23 @@ type preparedStyle struct {
 	Tiers   []preparedTier `json:"tiers"`
 }
 
-func tierReady(dir string, frameCount int, wavSize int64) bool {
+func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool {
 	if !cachedFile(filepath.Join(dir, "sound.wav"), wavSize) {
 		return false
 	}
 	for step := 10; step < 100; step += 10 {
 		if !cachedFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)), wavSize) {
 			return false
+		}
+	}
+	if musicSize > 0 {
+		if !cachedFile(filepath.Join(dir, "music.wav"), musicSize) {
+			return false
+		}
+		for step := 10; step < 100; step += 10 {
+			if !cachedFile(filepath.Join(dir, fmt.Sprintf("music-%d.wav", step)), musicSize) {
+				return false
+			}
 		}
 	}
 	for i := 0; i < frameCount; i++ {
@@ -43,7 +55,7 @@ func tierReady(dir string, frameCount int, wavSize int64) bool {
 	return true
 }
 func prepareTier(root string, t tier) (preparedTier, error) {
-	p := preparedTier{Kills: t.kills}
+	p := preparedTier{Kills: t.kills, SoundMs: t.soundMs, MusicMs: t.musicMs}
 	file, err := os.Open(t.path)
 	if err != nil {
 		return p, err
@@ -65,7 +77,7 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 	if err != nil {
 		return p, err
 	}
-	if tierReady(dir, len(t.frames), waveInfo.Size()) {
+	if tierReady(dir, len(t.frames), waveInfo.Size(), int64(len(t.music))) {
 		return p, nil
 	}
 	if err = os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
@@ -97,7 +109,15 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 	if err = os.WriteFile(filepath.Join(tmp, "sound.wav"), wav, 0644); err != nil {
 		return p, err
 	}
-	if err = volumeFiles(tmp, wav); err != nil {
+	if t.musicMs > 0 {
+		if err = os.WriteFile(filepath.Join(tmp, "music.wav"), t.music, 0644); err != nil {
+			return p, err
+		}
+		if err = volumeFiles(tmp, "music", t.music); err != nil {
+			return p, err
+		}
+	}
+	if err = volumeFiles(tmp, "sound", wav); err != nil {
 		return p, err
 	}
 	return p, publishCache(tmp, dir)

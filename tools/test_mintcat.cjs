@@ -10,7 +10,7 @@ const catalog=JSON.parse(catalogText).styles;
 const style=id=>{const value=catalog.find(x=>x.id===id);assert(value,id);return value;};
 const panels=[],sounds=[],bindings=new Map(),store=new Map(),nativeTimers=[],mapEvents=[];
 let now=5000,uid=1,onPre,onPost,registered=0,catalogReady=false,inCave=false;
-let runningTimer=null,nestedTimers=0;
+let runningTimer=null,nestedTimers=0,stops=0;
 let currentCatalog=catalogText;
 let viewportWidth=1920,worldGeneration=0,controllerReady=false,pageTextureReads=0;
 const brushWrites=[];
@@ -139,7 +139,7 @@ const context=vm.createContext({
     Date:{now:()=>now},print:()=>{},getGameDirectory:()=>"/game/FSD",
     readFile:p=>p===saveDir+"catalog.json"?(catalogReady?currentCatalog:null):store.get(p)||null,
     writeFile:(p,v)=>{assert(p.startsWith(saveDir));store.set(p,v);return true;},
-    stopSound:()=>true,playSoundFile:file=>{sounds.push(assetPath(file));return true;},
+    stopSound:()=>{stops++;return true;},playSoundFile:file=>{sounds.push(assetPath(file));return true;},
     setInterval:(fn,ms)=>registerTimer(fn,Math.max(10,ms),true),
     setTimeout:(fn,ms)=>registerTimer(fn,Math.max(0,ms),false),
     RegisterLoadMapPreHook:fn=>{onPre=fn;return 1;},RegisterLoadMapPostHook:fn=>{onPost=fn;return 2;},
@@ -263,7 +263,7 @@ function verifyVisible(theme,number,layout,textCounter=false,nodes=rendered(),ca
     const glyphs=files.filter(f=>f.startsWith("numbers/"));
     if(layout==="counter"){
         assert.equal(portraits.length,1,"counter is not a single portrait");
-        if(store.get(saveDir+"show-count.json")==="false"){
+        if(setting("show-count")===false){
             assert.equal(glyphs.length,0);
             assert(!nodes.some(w=>w.name==="TextBlock" && w.text?.startsWith("×")),"fallback numbers still visible");
         }else if(textCounter){
@@ -293,7 +293,7 @@ function checkEmbeddedPreview(gray){
     const page=openHub();
     advance(150);
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
-    assert.deepEqual(groups.map(g=>g.children[0].text),["风格","击杀条展示","累加计数","图标大小","图标垂直位置","击杀音量"]);
+    assert.deepEqual(groups.map(g=>g.children[0].text),["风格","击杀条展示","累加计数","图标大小","图标垂直位置","短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
     for(const group of groups){
         assert.equal(group.children[1].children[0].name,"ComboBoxString");
         assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its dropdown");
@@ -352,8 +352,16 @@ function checkEmbeddedPreview(gray){
     assert.equal(panels.length,0,"closing the Hub left a preview in the game viewport");
     assert.deepEqual(visiblePortraitsInWorld(),[]);
 }
-const setting=name=>JSON.parse(store.get(saveDir+name+".json"));
+function setting(name){
+    const fields={"display":"layout","size":"scale","offset-y":"offsetY","show-count":"showNumbers","volume":"volume"};
+    if(fields[name]){
+        const id=JSON.parse(store.get(saveDir+"selected.json")||"null") || catalog[0].id;
+        return JSON.parse(store.get(saveDir+"style-"+id+".json")||"{}")[fields[name]];
+    }
+    return JSON.parse(store.get(saveDir+name+".json"));
+}
 async function run(){
+    for(const style of catalog)store.set(saveDir+"style-"+style.id+".json",JSON.stringify({playMode:"interrupt"}));
     store.set(saveDir+"volume.json","50");await start();advance(150);
     catalogReady=true;advance(2600);assert.equal(registered,1);
     const gray=style("fate-gray"),dog=style("big-dog"),elf=style("frieren");
@@ -405,7 +413,7 @@ async function run(){
     assert.equal(sounds.length,beforeVisualPreview,"size or layout preview played sound");
     verifyVisible(dog,count,"row");
     assert(rendered().some(w=>w.scale===1.75),"on-screen row did not resize");
-    select("击杀音量","40%");assert.equal(setting("volume"),40);
+    select("短提示音音量","40%");assert.equal(setting("volume"),40);
     click("试听");
     verifyKill(3,dog,count+=3,40,"row");
     assert(rendered().some(w=>w.scale===1.75),"row scale not applied");
@@ -416,10 +424,10 @@ async function run(){
     verifyKill(1,dog,++count,40,"counter");
     assert(rendered().some(w=>w.scale===1.5),"counter scale not applied");
 
-    select("击杀音量","0%");assert.equal(setting("volume"),0);
+    select("短提示音音量","0%");assert.equal(setting("volume"),0);
     const silent=sounds.length;click("试听");assert.equal(sounds.length,silent);
     verifyKill(1,dog,++count,0,"counter");
-    select("击杀音量","100%");verifyKill(1,dog,++count,100,"counter");
+    select("短提示音音量","100%");verifyKill(1,dog,++count,100,"counter");
     // A still-valid detached widget must be recreated on the next real kill.
     const detached=panels.at(-1);detached.onScreen=false;
     verifyKill(1,dog,++count,100,"counter");assert.notEqual(panels.at(-1),detached);
@@ -428,7 +436,7 @@ async function run(){
     // A click immediately before travel must persist even when the old page's preview timer is delayed.
     select("累加计数","隐藏",false);
     select("风格",elf.name,false);assert.equal(setting("selected"),elf.id);
-    select("击杀音量","90%",false);assert.equal(setting("volume"),90);
+    select("短提示音音量","90%",false);assert.equal(setting("volume"),90);
     select("击杀条展示","平铺",false);assert.equal(setting("display"),"row");
     select("图标大小","175%",false);assert.equal(setting("size"),175);
     const pending=sounds.length;leaveWorld();inCave=false;advance(250);arrived();advance(150);
@@ -442,10 +450,10 @@ async function run(){
     // Also cover a real restart with persisted values after proving all real-time changes.
     await start();advance(3000);
     verifyKill(1,elf,1,90,"row");
-    assert(Math.abs(hudAnchor(rendered())-0.81)<1e-8);
+    assert.equal(hudAnchor(rendered()),0.76,"another style inherited the dog offset");
     select("图标垂直位置","默认位置");assert.equal(hudAnchor(rendered()),0.76);
     assert(rendered().some(w=>w.scale===1.75));
-    assert.equal(setting("show-count"),false);
+    assert.equal(setting("show-count"),true);
     // A silent AddToViewport rejection must recover, even while a missing counter glyph requires text.
     select("击杀条展示","累加");
     verifyVisible(elf,1,"counter");select("累加计数","显示");
@@ -489,12 +497,13 @@ async function run(){
             click("模拟击杀");advance(175);
             verifyVisible(theme,n,"counter",false,previewNodes(replacement));
             const tier=theme.tiers[Math.min(n,top)-1];
-            assert.equal(sounds.at(-1),tier.folder+"/sound-90.wav");
+            assert.equal(sounds.at(-1),tier.folder+"/sound-50.wav");
         }
     }
     console.log("Hub passed: style selection, tier playback, audio, hot settings, map travel and independent HUDs.");
 }
 async function timerCheck(){
+    store.set(saveDir+"style-"+catalog[0].id+".json",JSON.stringify({playMode:"interrupt"}));
     catalogReady=controllerReady=true;
     await start();advance(150);advance(150);
     assert.equal(registered,1,"rig settings page not registered");
@@ -528,5 +537,62 @@ async function hubCheck(){
     assert.equal(host,caveHost);assert(rigHost.IsValid());
     console.log("Independent H check: mission kill reached the viewport and the new cave menu registered a working preview while the old rig host remained available.");
 }
-const test=scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
+async function audioCheck(){
+    const data=JSON.parse(currentCatalog),first=data.styles[0],other=data.styles[1];
+    for(const tier of first.tiers)tier.soundMs=8000;
+    currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
+    await start();advance(150);openHub();
+    function hit(delta=1){local().stats.props.TotalKills+=delta;advance(150);}
+    hit();hit(4);
+    assert.equal(sounds.length,1,"busy audio replayed on a threshold");
+    advance(175);verifyVisible(first,5,"counter");
+    advance(3050);
+    assert.equal(stops,1,"default three-second limit did not stop the clip");
+    assert.equal(sounds.length,1,"ignored kills were queued");
+    hit();assert.equal(sounds.length,2);
+    select("短提示音最长播放时间","7 秒");select("短提示音连续击杀策略","打断并播放新声音");
+    hit();hit();assert.equal(sounds.length,4);
+    select("风格",other.name);
+    const selection=title=>visible(openHub()).find(w=>w.name==="VerticalBox" && w.children[0]?.text===title).children[1].children[0].selected;
+    assert.equal(selection("短提示音最长播放时间"),"3 秒");
+    assert.equal(selection("短提示音连续击杀策略"),"播完当前 · 忽略新声音");
+    select("风格",first.name);
+    assert.equal(selection("短提示音最长播放时间"),"7 秒");
+    assert.equal(selection("短提示音连续击杀策略"),"打断并播放新声音");
+    const toggle=visible(openHub()).find(w=>w.name==="CheckBox");
+    bindings.get(toggle.GetAddress())(toggle,[false]);flush();
+    const before=sounds.length;
+    hit(10);assert.equal(sounds.length,before);
+    assert.deepEqual(visiblePortraitsInWorld(),[]);
+    await start();advance(2700);openHub();
+    hit();assert.equal(sounds.length,before);
+    const restored=visible(openHub()).find(w=>w.name==="CheckBox");
+    bindings.get(restored.GetAddress())(restored,[true]);flush();
+    hit();assert.equal(sounds.length,before+1);assert.equal(setting("runtime").stages.lastKill.count,1);
+    console.log("Audio profiles: default suppression, cap, no queue, interrupt, style switch and persisted style toggle passed.");
+}
+async function layerCheck(){
+    const data=JSON.parse(currentCatalog),layered=data.styles[0],legacy=data.styles[1];
+    for(const t of layered.tiers){t.soundMs=7000;t.musicMs=9000;}
+    currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
+    await start();advance(150);openHub();flush();
+    const command=()=>JSON.parse(store.get(saveDir+"music-control/command.json"));
+    const hit=()=>{local().stats.props.TotalKills++;advance(150);};
+    const musicVisible=()=>visible(openHub()).some(w=>w.text==="背景音乐连续击杀策略");
+    assert(musicVisible());
+    hit();const first=command().id;
+    hit();assert.equal(sounds.length,1);assert.equal(command().id,first);
+    select("短提示音连续击杀策略","打断并播放新声音");
+    hit();assert.equal(sounds.length,2);assert.equal(command().id,first);
+    select("背景音乐连续击杀策略","打断并播放新声音");
+    select("短提示音连续击杀策略","播完当前 · 忽略新声音");
+    hit();assert.equal(sounds.length,2);assert.notEqual(command().id,first);
+    select("背景音乐最长播放时间","1 秒");advance(1050);
+    assert.equal(command().folder,"");hit();assert(command().folder);assert.equal(sounds.length,2);
+    select("风格",legacy.name);assert(!musicVisible());
+    select("风格",layered.name);assert(musicVisible());
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicSeconds,1);
+    console.log("Audio layers: independent admission, cutoff, style persistence and legacy-only UI passed.");
+}
+const test=scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
 test().catch(e=>{console.error(e);process.exitCode=1;});

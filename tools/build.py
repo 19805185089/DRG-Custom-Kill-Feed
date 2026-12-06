@@ -19,9 +19,9 @@ from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
-release = "Custom-Kill-Feed-MintCat-1.0.1.zip"
-extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.1.zip"
-overlay = "Custom-Kill-Feed-Styles-1.0.1.zip"
+release = "Custom-Kill-Feed-MintCat-1.0.2.zip"
+extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.2.zip"
+overlay = "Custom-Kill-Feed-Styles-1.0.2.zip"
 page_names = {"en": "Kill-Feed-Preview.html", "zh-CN": "连杀验收台.html"}
 
 def write_installer(package, target):
@@ -34,10 +34,10 @@ def write_installer(package, target):
                 archive.write(file, file.relative_to(package))
 
 
-def unpack_extensions(destination):
+def unpack_extensions(destination, extra_packages=()):
     notes = []
     destination.mkdir()
-    for package in sorted((root / "extensions").glob("*.zip")):
+    for package in [*sorted((root / "extensions").glob("*.zip")), *extra_packages]:
         with zipfile.ZipFile(package) as archive:
             names = archive.namelist()
             manifests = [n for n in names if re.fullmatch(r"Styles/[^/]+/style[.]json", n)]
@@ -148,7 +148,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=("base", "full", "both"), default="base", help="installer edition (default: base)")
     parser.add_argument("--lang", choices=(*page_names, "all"), default="en", help="package language (default: en)")
+    parser.add_argument("--extra-extension", action="append", type=Path, default=[], metavar="ZIP",
+                        help="include an additional local style ZIP in the Full installer (repeatable)")
     args = parser.parse_args()
+    if args.extra_extension and args.variant == "base":
+        parser.error("--extra-extension requires --variant full or both")
     languages = list(page_names) if args.lang == "all" else [args.lang]
     locales = {lang: json.loads((root / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
                for lang in languages}
@@ -178,7 +182,7 @@ def main():
 
         if args.variant in ("full", "both"):
             extension_styles = tmp / "extensions"
-            extra_credits = unpack_extensions(extension_styles)
+            extra_credits = unpack_extensions(extension_styles, args.extra_extension)
             compact_styles(extension_styles, js, encoded)
             for lang, locale in locales.items():
                 localize_package(js, lang, locale, extra_credits)

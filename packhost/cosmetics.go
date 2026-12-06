@@ -83,8 +83,8 @@ func prepareCounter(root, source string, styleRoots ...string) (string, error) {
 }
 
 // PlaySoundW has no per-call gain. Scale the actual PCM payload, leaving RIFF metadata intact.
-func volumeFiles(dir string, original []byte) error {
-	if !validWave(original) {
+func volumeFiles(dir, prefix string, original []byte) error {
+	if waveDurationMs(original) == 0 {
 		return fmt.Errorf("invalid WAV for gain adjustment")
 	}
 	for step := 10; step < 100; step += 10 {
@@ -100,7 +100,7 @@ func volumeFiles(dir string, original []byte) error {
 			}
 			i = start + size + size%2
 		}
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)), out, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s-%d.wav", prefix, step)), out, 0644); err != nil {
 			return err
 		}
 	}

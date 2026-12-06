@@ -34,11 +34,14 @@ type manifest struct {
 	Tiers    []tierRef
 }
 type tier struct {
-	kills  int
-	path   string
-	frames []*image.RGBA
-	ends   []time.Duration
-	wave   string
+	kills   int
+	path    string
+	frames  []*image.RGBA
+	ends    []time.Duration
+	wave    string
+	soundMs int
+	music   []byte
+	musicMs int
 }
 type style struct {
 	id, name string
@@ -59,13 +62,13 @@ func readMember(files map[string]*zip.File, name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r, 32<<20))
 }
 
-func validWave(b []byte) bool {
+func waveDurationMs(b []byte) int {
 	if len(b) < 12 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
-		return false
+		return 0
 	}
 	end := int64(binary.LittleEndian.Uint32(b[4:8])) + 8
 	if end != int64(len(b)) {
-		return false
+		return 0
 	}
 	channels, rate, data := 0, 0, 0
 	for pos := 12; pos+8 <= len(b); {
@@ -73,11 +76,11 @@ func validWave(b []byte) bool {
 		key := string(b[pos : pos+4])
 		pos += 8
 		if n > len(b)-pos {
-			return false
+			return 0
 		}
 		if key == "fmt " {
 			if n < 16 || binary.LittleEndian.Uint16(b[pos:]) != 1 || binary.LittleEndian.Uint16(b[pos+14:]) != 16 {
-				return false
+				return 0
 			}
 			channels = int(binary.LittleEndian.Uint16(b[pos+2:]))
 			rate = int(binary.LittleEndian.Uint32(b[pos+4:]))
@@ -87,7 +90,10 @@ func validWave(b []byte) bool {
 		}
 		pos += n + (n % 2)
 	}
-	return channels >= 1 && channels <= 2 && rate >= 8000 && rate <= 48000 && data > 0 && data%(channels*2) == 0 && data <= rate*channels*2*3
+	if !(channels >= 1 && channels <= 2 && rate >= 8000 && rate <= 48000 && data > 0 && data%(channels*2) == 0 && data <= rate*channels*2*20) {
+		return 0
+	}
+	return (data*1000 + rate*channels*2 - 1) / (rate * channels * 2)
 }
 
 func loadTier(path, cache string, kills int) (tier, error) {
@@ -128,7 +134,11 @@ func loadTier(path, cache string, kills int) (tier, error) {
 	if err = json.Unmarshal(data, &spec); err != nil {
 		return t, err
 	}
-	if spec.Version != 1 || (spec.Icon != "icon.webp" && spec.Icon != "icon.png") || len(spec.FrameMs) < 1 || len(spec.FrameMs) > 90 || len(files) != len(spec.FrameMs)+3 {
+	expectedEntries := len(spec.FrameMs) + 3
+	if files["music.wav"] != nil {
+		expectedEntries++
+	}
+	if spec.Version != 1 || (spec.Icon != "icon.webp" && spec.Icon != "icon.png") || len(spec.FrameMs) < 1 || len(spec.FrameMs) > 90 || len(files) != expectedEntries {
 		return t, errors.New("invalid tier manifest or unexpected entries")
 	}
 	if _, err = readMember(files, spec.Icon); err != nil {
@@ -162,11 +172,22 @@ func loadTier(path, cache string, kills int) (tier, error) {
 		elapsed += time.Duration(ms) * time.Millisecond
 		t.ends = append(t.ends, elapsed)
 	}
+	if files["music.wav"] != nil {
+		t.music, err = readMember(files, "music.wav")
+		if err != nil {
+			return t, err
+		}
+		t.musicMs = waveDurationMs(t.music)
+		if t.musicMs == 0 {
+			return t, errors.New("invalid music WAV")
+		}
+	}
 	wav, err := readMember(files, "sound.wav")
 	if err != nil {
 		return t, err
 	}
-	if !validWave(wav) {
+	t.soundMs = waveDurationMs(wav)
+	if t.soundMs == 0 {
 		return t, errors.New("invalid PCM16 WAV")
 	}
 	if err = os.MkdirAll(cache, 0755); err != nil {

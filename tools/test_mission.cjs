@@ -17,12 +17,12 @@ async function scenario(nextMode){
     let controller=rig,gameplayPC=rig,pawnPC=rig,timer,pre,post,hubArgs,now=10000,badRender=false,fieldError=false,readOnly=false,badAudio=false;
     local.PlayerController=rig;
     const mapEvents=[];let busyHub=false;
-    const stored=new Map(),frames=[],sounds=[],scan=[],tiers=[{kills:1},{kills:5}];
+    const stored=new Map(),frames=[],sounds=[],scan=[],tiers=[{kills:1,soundMs:120},{kills:5,soundMs:120}];
     const style={id:"test",name:"Test",tiers,windowMs:3500};
     const context=vm.createContext({
         console,Date:{now:()=>now},getGameDirectory:()=>"/game/FSD",
         readFile:file=>file.endsWith("/catalog.json")?JSON.stringify({styles:[style]}):stored.get(file)||null,
-        writeFile:(file,v)=>{if(readOnly && file.endsWith("/display.json"))return false;stored.set(file,v);return true;},print(){},
+        writeFile:(file,v)=>{if(readOnly && file.endsWith("/style-test.json"))return false;stored.set(file,v);return true;},print(){},
         RegisterLoadMapPreHook:fn=>{pre=fn;return 1;},RegisterLoadMapPostHook:fn=>{post=fn;return 2;},setInterval:fn=>{timer=fn;},
         FindAllInstancesOfClass(name){scan.push(name);return name==="GameEngine"?[engine]:[];},
         StaticFindObject:obj,GetProperty(o,key){if(fieldError && key==="TotalKills")throw Error("delayed replication");return o[key];},
@@ -87,6 +87,6 @@ async function scenario(nextMode){
     assert.match(diag().stages.audio,/Sound failed/);
     assert.equal(frames.at(-1).t,5);
     tick(2600);assert.equal(diag().stages.settings,"Saved");
-    assert.equal(JSON.parse([...stored].find(([f])=>f.endsWith("/display.json"))[1]),nextMode);
+    assert.equal(JSON.parse([...stored].find(([f])=>f.endsWith("/style-test.json"))[1]).layout,nextMode);
 }
 (async()=>{await scenario("row");await scenario("counter");console.log("Mission transition: both rig layouts, cave baseline, local-only ownership, transient read and independent HUD failure recovery passed.");})().catch(err=>{console.error(err);process.exitCode=1;});

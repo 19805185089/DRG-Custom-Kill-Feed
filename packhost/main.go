@@ -75,7 +75,11 @@ func execute() error {
 		return errors.New("usage: PackHost run | check [mod-directory]")
 	}
 	if os.Args[1] == "prepare" && len(os.Args) == 3 {
-		return prepare(root, os.Args[2])
+		started := time.Now().UnixMilli()
+		if err := prepare(root, os.Args[2]); err != nil {
+			return err
+		}
+		return serveMusic(os.Args[2], started)
 	}
 	check := os.Args[1] == "check"
 	if !check && os.Args[1] != "run" {

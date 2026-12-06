@@ -36,7 +36,8 @@ def build(source, target):
             stem = source / Path(file).stem
             webp = stem.with_suffix(".webp")
             icon = webp if webp.is_file() else stem.with_suffix(".png")
-            pack(icon, stem.with_suffix(".wav"), result / file)
+            music = stem.with_suffix(".music.wav")
+            pack(icon, stem.with_suffix(".wav"), result / file, music if music.is_file() else None)
         atlas = source / "counter.png"
         if atlas.exists():
             if atlas.stat().st_size > 1024 * 1024:

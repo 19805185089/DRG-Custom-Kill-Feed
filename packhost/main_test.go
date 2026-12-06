@@ -99,7 +99,7 @@ func TestReadPackMedia(t *testing.T) {
 	if len(v.frames) != 2 || v.ends[1] != 175*time.Millisecond || v.frames[0].RGBAAt(0, 0).A != 0 {
 		t.Fatal("unexpected timing or alpha")
 	}
-	if w, e := os.ReadFile(v.wave); e != nil || !validWave(w) {
+	if w, e := os.ReadFile(v.wave); e != nil || waveDurationMs(w) == 0 {
 		t.Fatal("unusable extracted cue")
 	}
 }
@@ -202,7 +202,7 @@ func TestWarmCacheRepairsMissingSwitchTargets(t *testing.T) {
 		t.Fatal("missing or incorrect 50% cue", err)
 	}
 	other, err := os.ReadFile(filepath.Join(dir, "sound-80.wav"))
-	if err != nil || !validWave(other) {
+	if err != nil || waveDurationMs(other) == 0 {
 		t.Fatal("invalid 80% cue", err)
 	}
 	if _, err = os.Stat(filepath.Join(dir, "001.png")); err != nil {

@@ -7,8 +7,10 @@ Client-side kill icons and sounds for Deep Rock Galactic. Choose a style, show r
 ## Install
 
 1. Close the game. Enable **UE4SS** in MintCat and install [Mod Hub](https://mod.io/g/drg/m/mod-hub).
-2. Add one localized MintCat ZIP from `dist/en/` or `dist/zh-CN/` and apply changes. **Base** includes five styles. **Full** also includes the [six optional styles](extensions/README.md).
+2. Add one localized MintCat ZIP from `dist/en/` or `dist/zh-CN/` and apply changes. **Base** includes five styles. The standard **Full** build adds [five extensions](extensions/README.md). The personal Chinese 1.0.2 build also includes Naiwa Laugh, Azukisan and Overwatch (13 styles total).
 3. In the Space Rig or a mission, press **H → Custom Kill Feed → Style and Audio**. Select **Simulate kill +1** to test the feedback.
+
+Each style saves its own **Enable** checkbox, display settings and audio preferences. The short cue and optional music track can play together. Each has a volume, a 1–20 second limit and a finish-or-interrupt policy. By default each track plays for up to 3 seconds and skips new sounds while busy. Overwatch interrupts the short cue on each trigger and lets the music play for up to 15 seconds by default. Kills still update the HUD. Music controls appear only for styles with music.
 
 To add a standalone style, merge its `Styles/` folder into `FSD/Saved/SaveGames/Mods/Custom Kill Feed/` while the game is closed. See the [style format and packaging guide](skills/drg-kill-assets/SKILL.md).
 
@@ -27,6 +29,7 @@ The default build creates the **English Base** installer, a standalone style ZIP
 | --- | --- |
 | `python tools/build.py --lang zh-CN` | Simplified Chinese Base in `dist/zh-CN/` |
 | `python tools/build.py --lang all --variant both` | Base and Full for both languages |
+| `python tools/build.py --lang zh-CN --variant full --extra-extension path/to/style.zip` | Chinese Full with a local style. Repeat `--extra-extension` for more ZIPs. |
 
 Open `dist/en/Kill-Feed-Preview.html` to test styles in a browser. Each click counts as one kill. A gap of 3.5 seconds resets the streak.
 

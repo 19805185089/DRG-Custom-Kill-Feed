@@ -11,6 +11,17 @@ from zipfile import BadZipFile, ZipFile
 from PIL import Image
 
 
+def inspect_audio(data):
+    with wave.open(io.BytesIO(data)) as wav:
+        channels, width, rate, samples, codec, _ = wav.getparams()
+        if codec != "NONE" or width != 2 or channels not in (1, 2) or not 8000 <= rate <= 48000:
+            raise ValueError("需要 8～48 kHz 单／双声道 PCM16 WAV")
+        pcm = wav.readframes(samples)
+        if not 0 < samples <= 20 * rate or len(pcm) != samples * channels * width:
+            raise ValueError("WAV 时长或采样数据不完整")
+    return rate, channels, samples, pcm
+
+
 def inspect(pack):
     with ZipFile(pack) as archive:
         if sum(entry.file_size for entry in archive.infolist()) > 32 * 1024**2:
@@ -33,17 +44,14 @@ def inspect(pack):
             ending = f"末帧可见外框 {right-left}×{bottom-top}/{frame.width}"
         else:
             ending = "末帧全透明"
-        with wave.open(io.BytesIO(archive.read("sound.wav"))) as wav:
-            channels, width, rate, samples, codec, _ = wav.getparams()
-            if codec != "NONE" or width != 2 or channels not in (1, 2) or not 8000 <= rate <= 48000:
-                raise ValueError("需要 8～48 kHz 单／双声道 PCM16 WAV")
-            pcm = wav.readframes(samples)
-            if not 0 < samples <= 3 * rate or len(pcm) != samples * channels * width:
-                raise ValueError("WAV 时长或采样数据不完整")
+        rate, channels, samples, pcm = inspect_audio(archive.read("sound.wav"))
         signature = (rate, channels, hashlib.sha256(pcm).digest())
         details = f"{len(durations)} 帧／{len(hashes)} 种画面，{sum(durations)} ms，{ending}，声音 {samples/rate:.2f} 秒"
         if not any(pcm):
             details += "（全段静音）"
+        if "music.wav" in archive.namelist():
+            music_rate, _, music_samples, _ = inspect_audio(archive.read("music.wav"))
+            details += f"，背景音乐 {music_samples/music_rate:.2f} 秒"
         return details, signature
 
 

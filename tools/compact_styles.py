@@ -44,5 +44,6 @@ def compact_styles(styles, js, encoded):
                 ms = json.loads(archive.read("tier.json"))["frameMs"]
                 frames = [frame_key(archive.read(f"frames/{i:03}.png")) for i in range(len(ms))]
                 sound = store(archive.read("sound.wav"), ".wav")
+                extra = {"music": store(archive.read("music.wav"), ".wav")} if "music.wav" in archive.namelist() else {}
             (dest / tier.with_suffix(".ckf").name).write_text(
-                json.dumps(dict(version=1, frames=frames, frameMs=ms, sound=sound)), encoding="utf-8")
+                json.dumps(dict(version=1, frames=frames, frameMs=ms, sound=sound, **extra)), encoding="utf-8")

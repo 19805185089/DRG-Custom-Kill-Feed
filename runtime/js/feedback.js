@@ -1,3 +1,8 @@
+export function audioDefaults(styleId) {
+    if (styleId === "ow-red-skull") return {playMode: "interrupt", musicSeconds: 15};
+    return {playMode: "finish", musicSeconds: 3};
+}
+
 export function volumeStep(value) {
     return typeof value==="number" && Number.isFinite(value) ? Math.max(0,Math.min(100,10*Math.round(value/10))) : 100;
 }
