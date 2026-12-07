@@ -21,12 +21,13 @@ type preparedTier struct {
 	Ms      []int  `json:"ms"`
 }
 type preparedStyle struct {
-	Weakpoint *preparedTier  `json:"weakpoint,omitempty"`
-	Counter   string         `json:"counter,omitempty"`
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Window    int            `json:"windowMs"`
-	Tiers     []preparedTier `json:"tiers"`
+	AudioDefaults json.RawMessage `json:"audioDefaults,omitempty"`
+	Weakpoint     *preparedTier   `json:"weakpoint,omitempty"`
+	Counter       string          `json:"counter,omitempty"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Window        int             `json:"windowMs"`
+	Tiers         []preparedTier  `json:"tiers"`
 }
 
 func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool {
@@ -183,7 +184,7 @@ func prepare(source, saved string) error {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", id, e))
 			continue
 		}
-		out := preparedStyle{ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
+		out := preparedStyle{AudioDefaults: s.audioDefaults, ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
 		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), styleRoots[id])
 		if glyphErr != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", s.id, glyphErr))

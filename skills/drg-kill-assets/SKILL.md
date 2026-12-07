@@ -24,9 +24,9 @@ description: 为深岩银河 Custom Kill Feed 制作、替换和验收击杀风�
 
 **连续击杀的默认播放策略**
 
-所有风格（含旧包和新扩展）的短提示音默认在新击杀时打断，从头播放本次提示音，最多 3 秒。背景音乐默认播完当前，最多 3 秒；守望先锋 `ow-red-skull` 的背景音乐默认为 15 秒。玩家已为该风格保存的有效策略优先，旧配置缺少策略字段时使用对应轨道的默认值。
+Custom Kill Feed 1.0.6 起，风格可在 `style.json` 声明可选的 `audioDefaults`。例如 `"audioDefaults": {"musicSeconds": 20, "musicMode": "finish"}`。支持 `soundSeconds`、`musicSeconds`（1～20 的整数）及 `playMode`、`musicMode`（`interrupt` 或 `finish`）。游戏和试玩页逐项优先使用玩家保存的设置，再读取风格默认值。未指定或无效的时长默认 3 秒；短音默认打断，配乐默认播完当前。
 
-两轨各自处理连续击杀。「播完当前」会忽略该轨忙时的新触发，图标和计数照常更新。H 页按风格独立保存开关、展示设置、两轨音量、1～20 秒上限和播放策略。整套至少一档带配乐时才显示背景音乐设置。游戏和试玩页共用 `runtime/js/feedback.js` 的 `audioDefaults(styleId)`；`style.json` 的格式版本仍填 `1`。
+两轨各自处理连续击杀。「播完当前」会忽略该轨忙时的新触发，图标和计数照常更新。H 页按风格独立保存开关、展示设置、两轨音量、1～20 秒上限和播放策略。整套至少一档带配乐时才显示背景音乐设置。游戏和试玩页共用 `runtime/js/feedback.js` 的 `audioDefaults(style.audioDefaults)`；`style.json` 的格式版本仍填 `1`。
 
 打包器优先选择 WebP。以下从 skill 目录运行，使用支持动画 WebP 的 Pillow。默认交付 MintCat 追加 ZIP；风格 ID 使用稳定的小写英文、数字、下划线或连字符。
 

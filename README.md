@@ -12,7 +12,7 @@ Client-side kill icons and sounds for Deep Rock Galactic. Choose a style, show r
 
 Each style saves its own **Enable** checkbox, display settings and audio preferences. The short cue and optional music track can play together. Each has a volume, a 1–20 second limit and a finish-or-interrupt policy. Every style restarts the short cue on each kill by default. Music finishes its current clip. Both tracks default to a 3-second limit, except for Overwatch music (15 seconds). Kills still update the HUD. Music controls appear only for styles with music.
 
-Enable the extension ZIPs alongside Custom Kill Feed 1.0.5 in MintCat, apply, then restart. For manual installation, merge the new ZIP’s `js/Styles/` (or the legacy ZIP’s `Styles/`) into `FSD/Saved/SaveGames/Mods/Custom Kill Feed/Styles/`. See the [style format and packaging guide](skills/drg-kill-assets/SKILL.md).
+Enable the extension ZIPs alongside Custom Kill Feed 1.0.5 or later in MintCat, apply, then restart. For manual installation, merge the new ZIP’s `js/Styles/` (or the legacy ZIP’s `Styles/`) into `FSD/Saved/SaveGames/Mods/Custom Kill Feed/Styles/`. See the [style format and packaging guide](skills/drg-kill-assets/SKILL.md).
 
 ## Build
 

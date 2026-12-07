@@ -1,5 +1,11 @@
-export function audioDefaults(styleId) {
-    return {playMode: "interrupt", musicSeconds: styleId === "ow-red-skull" ? 15 : 3};
+export function audioDefaults(config = {}) {
+    const seconds = value => Number.isInteger(value) && value >= 1 && value <= 20 ? value : 3;
+    return {
+        soundSeconds: seconds(config?.soundSeconds),
+        musicSeconds: seconds(config?.musicSeconds),
+        playMode: config?.playMode === "finish" ? "finish" : "interrupt",
+        musicMode: config?.musicMode === "interrupt" ? "interrupt" : "finish"
+    };
 }
 
 export function volumeStep(value) {

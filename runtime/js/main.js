@@ -34,19 +34,19 @@ function applyProfile(style){
         if(!p || typeof p!=="object")p={};
         profiles.set(file,p);
     }
-    const defaults=audioDefaults(style.id);
+    const defaults=audioDefaults(style.audioDefaults);
     enabled=p.enabled!==false;
     weakEnabled=p.weakEnabled===true;
     musicVolume=volumeStep(p.musicVolume);
     musicSeconds=Number.isInteger(p.musicSeconds)?Math.min(20,Math.max(1,p.musicSeconds)):defaults.musicSeconds;
-    musicMode=p.musicMode==="interrupt"?"interrupt":"finish";
+    musicMode=(p.musicMode==="interrupt" || p.musicMode==="finish") ? p.musicMode : defaults.musicMode;
     volume=volumeStep(p.volume ?? readSetting("volume.json",100,volumeStep));
     layout=displayMode(p.layout ?? readSetting("display.json","counter",displayMode));
     scale=scalePercent(p.scale ?? readSetting("size.json",150,scalePercent));
     offsetY=verticalOffset(p.offsetY ?? readSetting("offset-y.json",defaultVerticalOffset,verticalOffset));
     showNumbers=(p.showNumbers ?? readSetting("show-count.json",true,value=>value!==false))!==false;
-    maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):3;
-    playMode=p.playMode==="finish"?"finish":defaults.playMode;
+    maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):defaults.soundSeconds;
+    playMode=(p.playMode==="interrupt" || p.playMode==="finish") ? p.playMode : defaults.playMode;
 }
 function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
 function saveProfile(){
@@ -111,7 +111,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.5",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.6",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -192,7 +192,8 @@ function loadCatalog(){
     const id=active ? active.id : readSetting("selected.json",null,value=>value);
     styles=data.styles;
     const previous=active;active=styles.find(s=>s.id===id)||styles[0];
-    if(!previous || previous.id!==active.id){stopPlayback();applyProfile(active);}
+    if(!previous || previous.id!==active.id)stopPlayback();
+    applyProfile(active);
     if(refreshing){
         clearWeak();
         feedbackRevision++;hud.reset(false);

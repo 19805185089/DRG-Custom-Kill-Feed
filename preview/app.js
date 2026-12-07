@@ -150,7 +150,7 @@ async function readStyles(map,urls) {
       requireValue(valid,dir+tr("counterDimensions"));
       digits=blobURL(data,"image/png",urls);
     }
-    result.push({id:dir.split("/").filter(Boolean).at(-1)||m.name,name:m.name,windowMs:m.windowMs,tiers,digits,weakpoint});
+    result.push({id:dir.split("/").filter(Boolean).at(-1)||m.name,name:m.name,windowMs:m.windowMs,audioDefaults:m.audioDefaults,tiers,digits,weakpoint});
   }
   return result;
 }
@@ -178,14 +178,14 @@ function saveProfile(){
 }
 function loadProfile(){
   const p=stored("style."+active.id,{}) || {};
-  const defaults=audioDefaults(active.id);
+  const defaults=audioDefaults(active.audioDefaults);
   $("enabled").checked=p.enabled!==false;
   $("hit").disabled=busy || !$("enabled").checked;
   $("weakHit").hidden=!active.weakpoint;
   $("musicFields").hidden=!active.weakpoint?.music && !active.tiers.some(t=>t.music);
   $("musicVolume").value=100*(Number.isFinite(p.musicVolume)?Math.max(0,Math.min(1,p.musicVolume)):1);
   $("musicLimit").value=Number.isInteger(p.musicLimit)?p.musicLimit:defaults.musicSeconds;
-  $("musicMode").value=p.musicMode==="interrupt"?"interrupt":"finish";
+  $("musicMode").value=(p.musicMode==="interrupt" || p.musicMode==="finish") ? p.musicMode : defaults.musicMode;
   showMusicValues();
   let legacyLayout;
   try{legacyLayout=localStorage.getItem("custom-kill-feed.layout");}catch(_){}
@@ -194,9 +194,9 @@ function loadProfile(){
   applyScale(p.scale ?? stored("scale",150));applyOffset(p.offsetY ?? stored("offset-y",defaultVerticalOffset));
   player.volume=Number.isFinite(p.volume)?Math.max(0,Math.min(1,p.volume)):1;
   $("volume").value=Math.round(player.volume*100);$("volLabel").textContent=$("volume").value+"%";
-  maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):3;
+  maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):defaults.soundSeconds;
   $("maxSeconds").value=maxSeconds;$("limitLabel").textContent=tr("secondsValue",maxSeconds);
-  playMode=p.playMode==="finish"?"finish":defaults.playMode;$("playMode").value=playMode;
+  playMode=(p.playMode==="interrupt" || p.playMode==="finish") ? p.playMode : defaults.playMode;$("playMode").value=playMode;
   $("numbersField").hidden=layout==="row";
 }
 

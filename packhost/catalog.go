@@ -28,11 +28,12 @@ type tierRef struct {
 	File  string
 }
 type manifest struct {
-	Version   int
-	Name      string
-	Weakpoint string
-	WindowMs  int
-	Tiers     []tierRef
+	AudioDefaults json.RawMessage `json:"audioDefaults"`
+	Version       int
+	Name          string
+	Weakpoint     string
+	WindowMs      int
+	Tiers         []tierRef
 }
 type tier struct {
 	kills   int
@@ -45,6 +46,7 @@ type tier struct {
 	musicMs int
 }
 type style struct {
+	audioDefaults json.RawMessage
 	id, name      string
 	window        time.Duration
 	weakpointPath string
@@ -259,6 +261,7 @@ func loadOverlay(dir, override, cache string) (style, error) {
 		s.weakpointPath = locate(m.Weakpoint)
 	}
 	s.name = m.Name
+	s.audioDefaults = m.AudioDefaults
 	s.window = time.Duration(m.WindowMs) * time.Millisecond
 	prev := 0
 	for _, r := range m.Tiers {

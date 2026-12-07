@@ -18,7 +18,7 @@ var replacements = new Dictionary<string,string> {
     ["/Game/ModHub/Pages/ChatTranslatorPage"]="/Game/CrystalStreak/CSPage",
     ["ChatTranslatorHub"]="CSMod", ["ChatTranslatorPage"]="CSPage", ["TranslatorPages"]="StylePages",
     ["Chat Translator · 聊天翻译"]="Custom Kill Feed", ["Local Chat Translator"]="Custom Kill Feed",
-    ["0.2.3"]="1.0.5", ["Settings"]=pageTitle
+    ["0.2.3"]="1.0.6", ["Settings"]=pageTitle
 };
 var dir=Path.Combine(args[1],"FSD","Content","CrystalStreak");
 Directory.CreateDirectory(dir);

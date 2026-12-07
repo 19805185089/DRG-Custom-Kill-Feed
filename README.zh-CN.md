@@ -12,7 +12,7 @@
 
 每套风格独立保存右上角的「开启」、展示和声音设置。短提示音和可选的背景音乐可以同时播放，各自设音量、1～20 秒上限和连杀策略。所有风格的短提示音默认在新击杀时打断，立即从头播放本次提示音。背景音乐默认播完当前。两轨默认上限均为 3 秒，守望先锋的背景音乐为 15 秒。单轨风格只显示短提示音设置。
 
-新版 MintCat 扩展 ZIP（含 `js/ckf-extension.json`）可与 1.0.5 主包一起启用，应用后重启。安装旧式独立风格时，先退出游戏，再把风格包里的 `Styles/` 合并到 `FSD/Saved/SaveGames/Mods/Custom Kill Feed/`。自制风格见[素材格式和打包指南](skills/drg-kill-assets/SKILL.md)。
+新版 MintCat 扩展 ZIP（含 `js/ckf-extension.json`）可与 1.0.5 或更新版本的主包一起启用，应用后重启。安装旧式独立风格时，先退出游戏，再把风格包里的 `Styles/` 合并到 `FSD/Saved/SaveGames/Mods/Custom Kill Feed/`。自制风格见[素材格式和打包指南](skills/drg-kill-assets/SKILL.md)。
 
 ## 本地构建
 
