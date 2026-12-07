@@ -1,7 +1,7 @@
 import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
 import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,verticalOffsetStep} from "./feedback.js";
-export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
+export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
     // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
@@ -118,7 +118,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         }
         // Include the folder ID if two imported packs have the same display name.
         const styleOptions=styles.map(s=>[s.id,duplicates.has(s.name)?s.name+" ("+s.id+")":s.name]);
-        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style",()=>{for(const sync of syncControls)sync();syncNumbers();syncMusic();});
+        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style",()=>{for(const sync of syncControls)sync();syncNumbers();syncAudio();});
 
         if(styles.some(s=>s.weakpoint)){
             const weakLine=dropdown(tr("weakpoint"),[[false,tr("weakOff")],[true,tr("weakOn")]],getWeak,changeWeak,"visual");
@@ -142,19 +142,25 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         const seconds=Array.from({length:20},(_,i)=>[i+1,tr("secondsValue",i+1)]);
         const policies=[["finish",tr("finishClip")],["interrupt",tr("interruptClip")],["queue",tr("queueClip")]];
         dropdown(tr("maxSeconds"),seconds,getLimit,changeLimit,"visual");
-        dropdown(tr("playMode"),policies,getMode,changeMode,"visual");
+        dropdown(tr("playMode"),policies,getMode,changeMode,"visual",syncAudio);
+        const deduplicate=[[false,tr("weakOff")],[true,tr("weakOn")]];
+        const soundDedup=dropdown(tr("soundDeduplicate"),deduplicate,getSoundDeduplicate,changeSoundDeduplicate,"visual");
         const musicRows=[];
+        let musicDedup;
         const hasMusic=s=>s && (s.weakpoint?.musicMs>0 || s.tiers.some(t=>t.musicMs>0));
         if(styles.some(hasMusic)){
             musicRows.push(dropdown(tr("musicVolume"),percentages(0,100,10),getMusicVolume,changeMusicVolume,"musicVolume"));
             musicRows.push(dropdown(tr("musicLimit"),seconds,getMusicLimit,changeMusicLimit,"visual"));
-            musicRows.push(dropdown(tr("musicMode"),policies,getMusicMode,changeMusicMode,"visual"));
+            musicRows.push(dropdown(tr("musicMode"),policies,getMusicMode,changeMusicMode,"visual",syncAudio));
+            musicDedup=dropdown(tr("musicDeduplicate"),deduplicate,getMusicDeduplicate,changeMusicDeduplicate,"visual");
         }
-        function syncMusic(){
+        function syncAudio(){
             const visible=hasMusic(getActive());
             for(const group of musicRows)game(group,"SetVisibility",visible?0:1);
+            game(soundDedup,"SetVisibility",getMode()==="queue"?0:1);
+            if(musicDedup)game(musicDedup,"SetVisibility",visible && getMusicMode()==="queue"?0:1);
         }
-        syncMusic();
+        syncAudio();
     }
     function currentHost(pc,lib){
         const candidate=instance("Mod_ModHub_C");

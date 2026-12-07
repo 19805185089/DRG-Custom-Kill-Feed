@@ -4,8 +4,8 @@ export function playbackMode(value, fallback) {
     return value === "interrupt" || value === "finish" || value === "queue" ? value : fallback;
 }
 
-export function enqueueAudio(queue, task, activeKey) {
-    if(task.key && (task.key === activeKey || queue.some(item=>item.key === task.key)))return false;
+export function enqueueAudio(queue, task, activeKey, deduplicate) {
+    if(deduplicate && task.key && (task.key === activeKey || queue.some(item=>item.key === task.key)))return false;
     if(queue.length >= maxAudioTasks - 1)return false;
     queue.push(task);
     return true;
@@ -17,7 +17,9 @@ export function audioDefaults(config = {}) {
         soundSeconds: seconds(config?.soundSeconds),
         musicSeconds: seconds(config?.musicSeconds),
         playMode: playbackMode(config?.playMode,"interrupt"),
-        musicMode: playbackMode(config?.musicMode,"finish")
+        musicMode: playbackMode(config?.musicMode,"finish"),
+        soundDeduplicate: config?.soundDeduplicate === true,
+        musicDeduplicate: config?.musicDeduplicate === true
     };
 }
 

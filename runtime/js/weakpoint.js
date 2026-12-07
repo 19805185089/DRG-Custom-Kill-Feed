@@ -41,6 +41,7 @@ export function weakpointTier(tier,override){
     return {...tier,folder:override.ms?.length?override.folder:tier.folder,
         ms:override.ms?.length?override.ms:tier.ms,
         soundFolder:override.soundMs?override.folder:tier.folder,soundMs:override.soundMs||tier.soundMs,
+        soundKey:override.soundMs?override.soundKey:tier.soundKey,
         musicFolder:override.musicMs?override.folder:tier.folder,musicMs:override.musicMs||tier.musicMs,
         musicKey:override.musicMs?override.musicKey:tier.musicKey};
 }

@@ -15,6 +15,7 @@ let fingerprint="",lastMessage="",lastReport=0;
 let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
 const playing={sound:null,music:null};
 const waiting={sound:[],music:[]};
+let soundDeduplicate=false,musicDeduplicate=false;
 const profiles=new Map();
 const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
@@ -41,6 +42,8 @@ function applyProfile(style){
     musicVolume=volumeStep(p.musicVolume);
     musicSeconds=Number.isInteger(p.musicSeconds)?Math.min(20,Math.max(1,p.musicSeconds)):defaults.musicSeconds;
     musicMode=playbackMode(p.musicMode,defaults.musicMode);
+    soundDeduplicate=typeof p.soundDeduplicate==="boolean"?p.soundDeduplicate:defaults.soundDeduplicate;
+    musicDeduplicate=typeof p.musicDeduplicate==="boolean"?p.musicDeduplicate:defaults.musicDeduplicate;
     volume=volumeStep(p.volume ?? readSetting("volume.json",100,volumeStep));
     layout=displayMode(p.layout ?? readSetting("display.json","counter",displayMode));
     scale=scalePercent(p.scale ?? readSetting("size.json",150,scalePercent));
@@ -52,7 +55,7 @@ function applyProfile(style){
 function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
 function saveProfile(){
     if(!active)return;
-    const file=profileFile(active),values={enabled,...(active.weakpoint?{weakEnabled}:{}),musicVolume,musicSeconds,musicMode,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
+    const file=profileFile(active),values={enabled,...(active.weakpoint?{weakEnabled}:{}),musicVolume,musicSeconds,musicMode,musicDeduplicate,soundDeduplicate,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
     profiles.set(file,values);saveSetting(file,values);
 }
 function flushSettings(){
@@ -107,6 +110,8 @@ function changeMode(value){playMode=value;clearAudioQueue("sound");saveProfile()
 function changeMusicVolume(value){musicVolume=volumeStep(value);saveProfile();if(!musicVolume){clearAudioQueue("music");stopTrack("music");}}
 function changeMusicLimit(value){musicSeconds=value;saveProfile();checkPlayback(Date.now());}
 function changeMusicMode(value){musicMode=value;clearAudioQueue("music");saveProfile();}
+function changeSoundDeduplicate(value){soundDeduplicate=value;clearAudioQueue("sound");saveProfile();}
+function changeMusicDeduplicate(value){musicDeduplicate=value;clearAudioQueue("music");saveProfile();}
 function changeEnabled(value){
     enabled=value;saveProfile();feedbackRevision++;
     stopPlayback();resetMission();hud.reset(false);clearPagePreview(false);
@@ -150,10 +155,10 @@ function playTier(tier,diagnostic,force=false,only=null){
         const mode=music?musicMode:playMode,level=music?musicVolume:volume;
         const key=music?diagnostic+"Music":diagnostic;
         if(!level){stages[key]="Muted";continue;}
-        const task={tier,diagnostic:key,key:music && active?.audioDefaults?.musicDeduplicate===true?tier.musicKey:undefined};
+        const task={tier,diagnostic:key,key:music?tier.musicKey:tier.soundKey};
         if(force)clearAudioQueue(track);
         if(playing[track] && !force && mode!=="interrupt"){
-            if(mode==="queue")stages[key]=enqueueAudio(waiting[track],task,playing[track].key)?"Queued":"Skipped";
+            if(mode==="queue")stages[key]=enqueueAudio(waiting[track],task,playing[track].key,music?musicDeduplicate:soundDeduplicate)?"Queued":"Skipped";
             else stages[key]="Finishing current clip";
             continue;
         }
@@ -195,6 +200,7 @@ const hub=createHub({
     getStyles:()=>styles,getActive:()=>active,choose,getEnabled:()=>enabled,changeEnabled,
     getLimit:()=>maxSeconds,changeLimit,getMode:()=>playMode,changeMode,
     getMusicVolume:()=>musicVolume,changeMusicVolume,getMusicLimit:()=>musicSeconds,changeMusicLimit,getMusicMode:()=>musicMode,changeMusicMode,
+    getSoundDeduplicate:()=>soundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate:()=>musicDeduplicate,changeMusicDeduplicate,
     getVolume:()=>volume,changeVolume,getLayout:()=>layout,changeLayout,
     getScale:()=>scale,changeScale,getNumbers:()=>showNumbers,changeNumbers,
     getOffsetY:()=>offsetY,changeOffsetY,preparePreview,clearPagePreview

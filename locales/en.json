@@ -13,6 +13,8 @@
     "secondsValue": "{0} s",
     "playMode": "Short cue on consecutive kills",
     "finishClip": "Finish current clip · skip new sounds",
+    "soundDeduplicate": "Skip duplicate short cues",
+    "musicDeduplicate": "Skip duplicate music",
     "queueClip": "Queue in order · up to 6 total",
     "interruptClip": "Interrupt and play new sound",
     "simulate": "Simulate kill +1",

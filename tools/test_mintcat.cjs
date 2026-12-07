@@ -599,11 +599,11 @@ async function layerCheck(){
 }
 async function queueCheck(deduplicate=false){
     const data=JSON.parse(currentCatalog),style=data.styles[0];
-    style.audioDefaults={playMode:"queue",musicMode:"queue",soundSeconds:1,musicSeconds:1,musicDeduplicate:deduplicate};
+    style.audioDefaults={playMode:"queue",musicMode:"queue",soundSeconds:1,musicSeconds:1,musicDeduplicate:deduplicate,soundDeduplicate:deduplicate};
     const source=[...new Map(catalog.flatMap(s=>s.tiers).map(t=>[t.folder,t])).values()].slice(0,8);
     const folder=k=>source[k-1].folder;
     style.tiers=source.map((tier,i)=>({
-        ...tier,kills:i+1,soundMs:800,musicMs:5000,musicKey:String(Math.floor(i/3))
+        ...tier,kills:i+1,soundMs:800,musicMs:5000,musicKey:String(Math.floor(i/3)),soundKey:String(Math.floor(i/3))
     }));
     const tracks=[];
     const write=store.set.bind(store);
@@ -621,8 +621,16 @@ async function queueCheck(deduplicate=false){
     assert.deepEqual(tracks,[folder(1)]);
     for(let i=0;i<26;i++)advance(250);
     const accepted=[1,2,3,4,5,6].map(folder);
-    assert.deepEqual(sounds,accepted.map(path=>path+"/sound.wav"));
-    assert.deepEqual(tracks,deduplicate?[1,4,7].map(folder):accepted);
+    const expected=deduplicate?[1,4,7].map(folder):accepted;
+    assert.deepEqual(sounds,expected.map(path=>path+"/sound.wav"));
+    assert.deepEqual(tracks,expected);
+    if(deduplicate){
+        select("合并相同短提示音","关闭");
+        select("合并相同背景音乐","关闭");
+        const profile=JSON.parse(store.get(saveDir+"style-"+style.id+".json"));
+        assert.equal(profile.soundDeduplicate,false);
+        assert.equal(profile.musicDeduplicate,false);
+    }
     for(let i=0;i<3;i++){local().stats.props.TotalKills++;advance(100);}
     const before=[sounds.length,tracks.length];
     leaveWorld();inCave=true;arrived();

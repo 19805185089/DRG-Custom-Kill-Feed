@@ -14,6 +14,7 @@ import (
 )
 
 type preparedTier struct {
+	SoundKey string `json:"soundKey,omitempty"`
 	MusicKey string `json:"musicKey,omitempty"`
 	MusicMs  int    `json:"musicMs,omitempty"`
 	SoundMs  int    `json:"soundMs"`
@@ -83,6 +84,7 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 	dir := filepath.Join(root, filepath.FromSlash(p.Folder))
 	var waveSize int64
 	if t.wave != "" {
+		p.SoundKey = filepath.Base(t.wave)
 		info, e := os.Stat(t.wave)
 		if e != nil {
 			return p, e
