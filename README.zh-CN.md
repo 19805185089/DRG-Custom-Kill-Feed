@@ -27,6 +27,7 @@ python tools/build.py --lang zh-CN
 
 | 命令 | 输出 |
 | --- | --- |
+| `python tools/build_release.py` | 当前版本的英文基础版和中文完整版（含仓库扩展），并打印两个 ZIP 的 SHA-256 |
 | `python tools/build.py` | 英文基础版，位于 `dist/en/` |
 | `python tools/build.py --lang all --variant both` | 中英两种语言的基础版和完整版 |
 | `python tools/build.py --lang zh-CN --variant full --extra-extension 风格.zip` | 中文完整版加本地风格；多个 ZIP 可重复传入 `--extra-extension` |

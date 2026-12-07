@@ -27,6 +27,7 @@ The default build creates the **English Base** installer, a standalone style ZIP
 
 | Command | Output |
 | --- | --- |
+| `python tools/build_release.py` | English Base and Simplified Chinese Full installers for the current version, with SHA-256 for each ZIP |
 | `python tools/build.py --lang zh-CN` | Simplified Chinese Base in `dist/zh-CN/` |
 | `python tools/build.py --lang all --variant both` | Base and Full for both languages |
 | `python tools/build.py --lang zh-CN --variant full --extra-extension path/to/style.zip` | Chinese Full with a local style. Repeat `--extra-extension` for more ZIPs. |

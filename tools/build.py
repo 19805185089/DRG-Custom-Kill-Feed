@@ -157,6 +157,23 @@ def publish(staged, lang):
     print(output, flush=True)
 
 
+def prepare_base(tmp):
+    js = tmp / "package/js"
+    shutil.copytree(root / "runtime/js", js, ignore=shutil.ignore_patterns(".*", "__pycache__"))
+    shutil.copyfile(root / "runtime/main.dll", js.parent / "main.dll")
+    subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w -H=windowsgui",
+                    "-o", str(js / "AssetPrep.exe"), "."], cwd=root / "packhost",
+                   env={**os.environ, "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "0"},
+                   check=True)
+    styles = tmp / "Styles"
+    for source in sorted((root / "styles").iterdir()):
+        if (source / "style.json").is_file():
+            build(source, styles / source.name)
+    encoded = {}
+    compact_styles(styles, js, encoded)
+    return js, styles, encoded
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=("base", "full", "both"), default="base", help="installer edition (default: base)")
@@ -171,19 +188,7 @@ def main():
                for lang in languages}
     with tempfile.TemporaryDirectory(dir=dist) as scratch:
         tmp = Path(scratch)
-        js = tmp / "package/js"
-        shutil.copytree(root / "runtime/js", js, ignore=shutil.ignore_patterns(".*", "__pycache__"))
-        shutil.copyfile(root / "runtime/main.dll", js.parent / "main.dll")
-        subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w -H=windowsgui",
-                        "-o", str(js / "AssetPrep.exe"), "."], cwd=root / "packhost",
-                       env={**os.environ, "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "0"},
-                       check=True)
-        styles = tmp / "Styles"
-        for source in sorted((root / "styles").iterdir()):
-            if (source / "style.json").is_file():
-                build(source, styles / source.name)
-        encoded = {}
-        compact_styles(styles, js, encoded)
+        js, styles, encoded = prepare_base(tmp)
         if args.variant in ("base", "both"):
             for lang, locale in locales.items():
                 localize_package(js, lang, locale)
