@@ -80,8 +80,8 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             slot.tex=tex;slot.key=key;
         }
     }
-    function fillRow(pc,tiers,n,tailFrame){
-        const items=rowTiers(Math.max(1,n),tiers,rowCapacity);
+    function fillRow(pc,style,n,tailFrame,weakRanks){
+        const items=rowTiers(Math.max(1,n),style.tiers,rowCapacity);
         for(let i=0;i<items.length;i++){
             if(!rowImages[i]){
                 const cell=widget(panel,"SizeBox"),pic=widget(panel,"Image");
@@ -89,7 +89,9 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
                 add(cell,pic);add(row,cell);rowImages.push({cell,img:pic});
             }
             game(rowImages[i].cell,"SetVisibility",3);
-            rowImage(pc,i,items[i],i===items.length-1?tailFrame:items[i].ms.length-1);
+            const weak=style.weakpoint;
+            const item=weak?.ms?.length && weakRanks?.has(n-items.length+1+i)?weak:items[i];
+            rowImage(pc,i,item,i===items.length-1?tailFrame:item.ms.length-1);
         }
         for(let i=items.length;i<rowImages.length;i++)game(rowImages[i].cell,"SetVisibility",1);
         return items.length-1;
@@ -140,7 +142,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     function preview(tier){
         const file=waveName(getVolume());
         if(!file)return "Muted";
-        const path=tier.folder+"/"+file;
+        const path=(tier.soundFolder||tier.folder)+"/"+file;
         if(!playSoundFile(dir+"/"+path,{async:true}))throw Error("WAV playback rejected: "+path);
         return "Submitted: "+path;
     }
@@ -238,7 +240,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             const now=Date.now(),timing=options.timing;
             const firstFrame=options.still?tier.ms.length-1:timing?frameIndex(tier.ms,now-timing.start):0;
             const state={pc:world,tier,n,demo,pinned:!!options.pinned,styleId:style.id,horizontal,
-                tail:horizontal?fillRow(world,style.tiers,n,firstFrame):0};
+                tail:horizontal?fillRow(world,style,n,firstFrame,options.weakRanks):0};
             frame=-1;draw(state,firstFrame);
             game(panel,"SetVisibility",3);
             if(!mount && game(panel,"IsVisible")!==true)throw Error("HUD stayed hidden after SetVisibility");

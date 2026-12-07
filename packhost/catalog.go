@@ -28,10 +28,11 @@ type tierRef struct {
 	File  string
 }
 type manifest struct {
-	Version  int
-	Name     string
-	WindowMs int
-	Tiers    []tierRef
+	Version   int
+	Name      string
+	Weakpoint string
+	WindowMs  int
+	Tiers     []tierRef
 }
 type tier struct {
 	kills   int
@@ -44,9 +45,10 @@ type tier struct {
 	musicMs int
 }
 type style struct {
-	id, name string
-	window   time.Duration
-	tiers    []tier
+	id, name      string
+	window        time.Duration
+	weakpointPath string
+	tiers         []tier
 }
 
 func readMember(files map[string]*zip.File, name string) ([]byte, error) {
@@ -134,15 +136,26 @@ func loadTier(path, cache string, kills int) (tier, error) {
 	if err = json.Unmarshal(data, &spec); err != nil {
 		return t, err
 	}
-	expectedEntries := len(spec.FrameMs) + 3
+	// Rank zero is reserved for the optional per-hit replacement.
+	optional := kills == 0
+	hasIcon := spec.Icon != "" || len(spec.FrameMs) != 0
+	expectedEntries := len(spec.FrameMs) + 1
+	if hasIcon {
+		expectedEntries++
+	}
+	if files["sound.wav"] != nil {
+		expectedEntries++
+	}
 	if files["music.wav"] != nil {
 		expectedEntries++
 	}
-	if spec.Version != 1 || (spec.Icon != "icon.webp" && spec.Icon != "icon.png") || len(spec.FrameMs) < 1 || len(spec.FrameMs) > 90 || len(files) != expectedEntries {
+	if spec.Version != 1 || (hasIcon && ((spec.Icon != "icon.webp" && spec.Icon != "icon.png") || len(spec.FrameMs) < 1)) || (!hasIcon && (!optional || (files["sound.wav"] == nil && files["music.wav"] == nil))) || len(spec.FrameMs) > 90 || len(files) != expectedEntries {
 		return t, errors.New("invalid tier manifest or unexpected entries")
 	}
-	if _, err = readMember(files, spec.Icon); err != nil {
-		return t, err
+	if hasIcon {
+		if _, err = readMember(files, spec.Icon); err != nil {
+			return t, err
+		}
 	}
 	var elapsed time.Duration
 	frameSize := 0
@@ -181,6 +194,9 @@ func loadTier(path, cache string, kills int) (tier, error) {
 		if t.musicMs == 0 {
 			return t, errors.New("invalid music WAV")
 		}
+	}
+	if optional && files["sound.wav"] == nil {
+		return t, nil
 	}
 	wav, err := readMember(files, "sound.wav")
 	if err != nil {
@@ -238,6 +254,9 @@ func loadOverlay(dir, override, cache string) (style, error) {
 	}
 	if m.Version != 1 || strings.TrimSpace(m.Name) == "" || m.WindowMs < 100 || m.WindowMs > 600000 || len(m.Tiers) == 0 || m.Tiers[0].Kills != 1 {
 		return s, errors.New("invalid style: require name, window 100..600000 ms and first tier at 1")
+	}
+	if safeTier.MatchString(m.Weakpoint) {
+		s.weakpointPath = locate(m.Weakpoint)
 	}
 	s.name = m.Name
 	s.window = time.Duration(m.WindowMs) * time.Millisecond

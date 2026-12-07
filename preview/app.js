@@ -64,11 +64,15 @@ async function imageInfo(bytes,type,isFrame=false) {
   if(isFrame) requireValue(width===height && (width===256 || width===512),tr("frameDimensions"));
   return width;
 }
-async function readTier(bytes,kills,urls) {
-  const entries=unpack(bytes,true), spec=json(entries,"tier.json"), ms=spec.frameMs;
-  requireValue(spec.version===1 && ["icon.png","icon.webp"].includes(spec.icon) && Array.isArray(ms) && ms.length>=1 && ms.length<=90 && Object.keys(entries).length===ms.length+3+(Object.hasOwn(entries,"music.wav")?1:0),tr("tierManifest"));
+async function readTier(bytes,kills,urls,optional=false) {
+  const entries=unpack(bytes,true), spec=json(entries,"tier.json"), ms=spec.frameMs ?? [];
+  const wav=entries["sound.wav"], bg=entries["music.wav"], hasIcon=!!spec.icon;
+  requireValue(spec.version===1 && Array.isArray(ms) && ms.length<=90 &&
+    (hasIcon ? ["icon.png","icon.webp"].includes(spec.icon) && ms.length>0 : ms.length===0) &&
+    (optional ? hasIcon || wav || bg : hasIcon && wav) &&
+    Object.keys(entries).length===1+Number(hasIcon)+ms.length+Number(!!wav)+Number(!!bg),tr("tierManifest"));
   requireValue(ms.every(n=>Number.isInteger(n) && n>=10 && n<=10000),tr("frameDuration"));
-  await imageInfo(get(entries,spec.icon),spec.icon.endsWith("png")?"image/png":"image/webp");
+  if(hasIcon)await imageInfo(get(entries,spec.icon),spec.icon.endsWith("png")?"image/png":"image/webp");
   const frames=[];
   let frameSize=0;
   for(let i=0;i<ms.length;i++) {
@@ -78,9 +82,9 @@ async function readTier(bytes,kills,urls) {
     frameSize=width;
     frames.push(blobURL(bytes,"image/png",urls));
   }
-  const wav=get(entries,"sound.wav");checkWave(wav);
-  const bg=entries["music.wav"];if(bg)checkWave(bg);
-  return {kills,frames,ms,music:bg?blobURL(bg,"audio/wav",urls):null,sound:blobURL(wav,"audio/wav",urls),duration:ms.reduce((a,b)=>a+b,0)};
+  if(wav)checkWave(wav);
+  if(bg)checkWave(bg);
+  return {kills,frames,ms,music:bg?blobURL(bg,"audio/wav",urls):null,sound:wav?blobURL(wav,"audio/wav",urls):null,duration:ms.reduce((a,b)=>a+b,0)};
 }
 async function readBuiltinTier(map,library,spec,kills,urls,shared) {
   const ms=spec.frameMs;
@@ -132,6 +136,11 @@ async function readStyles(map,urls) {
       }
       catch(e) { throw Error(dir+ref.file+" · "+e.message); }
     }
+    let weakpoint=null;
+    if(m.weakpoint && /^[a-zA-Z0-9_-]+[.]webpack$/.test(m.weakpoint)){
+      try{weakpoint=await readTier(get(map,dir+m.weakpoint),0,urls,true);}
+      catch(e){console.warn(m.name,m.weakpoint,e.message);}
+    }
     let digits=defaultCounter;
     if(Object.hasOwn(map,dir+"counter.png")){
       const data=map[dir+"counter.png"];
@@ -141,7 +150,7 @@ async function readStyles(map,urls) {
       requireValue(valid,dir+tr("counterDimensions"));
       digits=blobURL(data,"image/png",urls);
     }
-    result.push({id:dir.split("/").filter(Boolean).at(-1)||m.name,name:m.name,windowMs:m.windowMs,tiers,digits});
+    result.push({id:dir.split("/").filter(Boolean).at(-1)||m.name,name:m.name,windowMs:m.windowMs,tiers,digits,weakpoint});
   }
   return result;
 }
@@ -155,8 +164,9 @@ function drawDigits(n){
   }));
   $("combo").setAttribute("aria-label",tr("streak")+n);
 }
+const weakRanks=new Set();
 let layout="counter",rowCapacity=1,showNumbers=true;
-let maxSeconds=3, playMode="finish", limitTimer;
+let maxSeconds=3, playMode=audioDefaults().playMode, limitTimer;
 function stored(key,fallback){
   try{return JSON.parse(localStorage.getItem("custom-kill-feed."+key)) ?? fallback;}catch(_){return fallback;}
 }
@@ -171,7 +181,8 @@ function loadProfile(){
   const defaults=audioDefaults(active.id);
   $("enabled").checked=p.enabled!==false;
   $("hit").disabled=busy || !$("enabled").checked;
-  $("musicFields").hidden=!active.tiers.some(t=>t.music);
+  $("weakHit").hidden=!active.weakpoint;
+  $("musicFields").hidden=!active.weakpoint?.music && !active.tiers.some(t=>t.music);
   $("musicVolume").value=100*(Number.isFinite(p.musicVolume)?Math.max(0,Math.min(1,p.musicVolume)):1);
   $("musicLimit").value=Number.isInteger(p.musicLimit)?p.musicLimit:defaults.musicSeconds;
   $("musicMode").value=p.musicMode==="interrupt"?"interrupt":"finish";
@@ -185,14 +196,14 @@ function loadProfile(){
   $("volume").value=Math.round(player.volume*100);$("volLabel").textContent=$("volume").value+"%";
   maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):3;
   $("maxSeconds").value=maxSeconds;$("limitLabel").textContent=tr("secondsValue",maxSeconds);
-  playMode=(p.playMode ?? defaults.playMode)==="interrupt"?"interrupt":"finish";$("playMode").value=playMode;
+  playMode=p.playMode==="finish"?"finish":defaults.playMode;$("playMode").value=playMode;
   $("numbersField").hidden=layout==="row";
 }
 
 $("enabled").onchange=()=>{
   saveProfile();
   if(active)reset();
-  $("hit").disabled=busy || !active || !$("enabled").checked;
+  $("weakHit").disabled=$("hit").disabled=busy || !active || !$("enabled").checked;
 };
 $("numbers").onchange=()=>{showNumbers=$("numbers").value==="on";saveProfile();applyLayout();};
 function applyScale(value){
@@ -217,7 +228,8 @@ $("scale").oninput=()=>{applyScale(Number($("scale").value));saveProfile();};
 new ResizeObserver(()=>applyScale(Number($("scale").value))).observe($("hit"));
 function fillRow(n) {
   const tiers=rowTiers(n,active.tiers,rowCapacity);
-  $("killRow").replaceChildren(...tiers.map(tier=>{
+  $("killRow").replaceChildren(...tiers.map((tier,i)=>{
+    if(weakRanks.has(n-tiers.length+i+1) && active.weakpoint?.frames.length)tier=active.weakpoint;
     const img=new Image(); img.alt="";img.src=tier.frames.at(-1);return img;
   }));
 }
@@ -228,7 +240,7 @@ function applyLayout(){
   if(!active)return;
   if(layout==="row"){
     fillRow(chain);
-    if(chain)shown=active.tiers.filter(t=>t.kills<=chain).at(-1);
+
   }else if(chain && shown){drawDigits(chain);}
   frameIndex=-1;render(performance.now());
 }
@@ -238,6 +250,7 @@ $("layout").onchange=()=>{
   applyLayout();
 };
 function reset() {
+  weakRanks.clear();
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
   musicPlayer.pause();player.pause(); playback=null; game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
   game.sample("preview",0,0,active); delete $("hit").dataset.threshold;
@@ -246,6 +259,7 @@ function reset() {
   $("icon").src=active.tiers[0].frames.at(-1); $("icon").classList.remove("gone"); applyLayout();
 }
 function selectStyle(keepStreak=false) {
+  weakRanks.clear();
   active=styles[Number($("styles").value)];loadProfile();
   $("detail").textContent=tr(active.single?"singleWindow":"window",active.windowMs/1000);
   const now=performance.now();
@@ -294,15 +308,30 @@ requestAnimationFrame(tick);
 player.onended=()=>{
   if(playback && player.ended)playback.endedAt=performance.now();
 };
-$("hit").onclick=()=>{
+$("hit").onclick=()=>hit(false);
+$("weakHit").onclick=()=>hit(true);
+function hit(weak){
+
   if(!active || busy || !$("enabled").checked) return;
   const now=performance.now(), event=game.sample("preview",++kills,now,active);
   const blend=shown && chain>0 && event.count>chain && event.tier.kills>shown.kills && now-last<Math.max(900,shown.duration);
   $("previousIcon").hidden=!blend;
   if(blend){$("previousIcon").src=$("icon").src;$("previousIcon").style.opacity=1;}
   $("icon").style.opacity=blend?0:1;
-  chain=event.count; if(layout==="row")fillRow(chain); last=now; shown=event.tier; frameIndex=-1;
-  $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+tr("feedback");
+  chain=event.count;
+  if(chain===1)weakRanks.clear();
+  for(const n of weakRanks)if(n<=chain-6)weakRanks.delete(n);
+  const replacement=weak && active.weakpoint;
+  if(replacement)weakRanks.add(chain);
+  shown=event.tier;
+  if(replacement){
+    const visual=replacement.frames.length?replacement:shown;
+    shown={...shown,frames:visual.frames,ms:visual.ms,duration:visual.duration,
+      sound:replacement.sound||shown.sound,music:replacement.music||shown.music};
+  }
+  if(layout==="row")fillRow(chain);
+  last=now;frameIndex=-1;
+  $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+" / "+(replacement?tr("weakpoint"):tr("normalKill"));
   $("hit").dataset.threshold=shown.kills;
   if(shown.music && musicPlayer.volume && ($("musicMode").value==="interrupt" || musicPlayer.paused || musicPlayer.ended || musicPlayer.currentTime>=Number($("musicLimit").value))){
     musicPlayer.src=shown.music;
@@ -360,7 +389,7 @@ $("styles").onchange=()=>selectStyle(true);
 
 async function install(read,label) {
   if(busy) return;
-  busy=true; $("hit").disabled=$("styles").disabled=true;
+  busy=true; $("weakHit").disabled=$("hit").disabled=$("styles").disabled=true;
   statusLine(tr("checking",label));
   const urls=[];
   try {
@@ -372,7 +401,7 @@ async function install(read,label) {
   } catch(e) {
     urls.forEach(url=>URL.revokeObjectURL(url));
     statusLine(tr("checkFailed",label,e.message),true);
-  } finally {busy=false; $("styles").disabled=!active;$("hit").disabled=!active || !$("enabled").checked;}
+  } finally {busy=false; $("styles").disabled=!active;$("weakHit").disabled=$("hit").disabled=!active || !$("enabled").checked;}
 }
 function embeddedArchive(){
   const base64=$("assets").textContent.trim();

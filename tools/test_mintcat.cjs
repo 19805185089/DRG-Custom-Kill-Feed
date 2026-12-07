@@ -293,7 +293,7 @@ function checkEmbeddedPreview(gray){
     const page=openHub();
     advance(150);
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
-    assert.deepEqual(groups.map(g=>g.children[0].text),["风格","击杀条展示","累加计数","图标大小","图标垂直位置","短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
+    assert.deepEqual(groups.map(g=>g.children[0].text),["风格",...(catalog[0].weakpoint?["弱点击杀效果"]:[]),"击杀条展示","累加计数","图标大小","图标垂直位置","短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
     for(const group of groups){
         assert.equal(group.children[1].children[0].name,"ComboBoxString");
         assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its dropdown");
@@ -539,6 +539,9 @@ async function hubCheck(){
 }
 async function audioCheck(){
     const data=JSON.parse(currentCatalog),first=data.styles[0],other=data.styles[1];
+    other.id="user-added-audio-style";
+    for(const tier of other.tiers)tier.soundMs=8000;
+    store.set(saveDir+"style-"+first.id+".json",JSON.stringify({playMode:"finish"}));
     for(const tier of first.tiers)tier.soundMs=8000;
     currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
     await start();advance(150);openHub();
@@ -555,7 +558,9 @@ async function audioCheck(){
     select("风格",other.name);
     const selection=title=>visible(openHub()).find(w=>w.name==="VerticalBox" && w.children[0]?.text===title).children[1].children[0].selected;
     assert.equal(selection("短提示音最长播放时间"),"3 秒");
-    assert.equal(selection("短提示音连续击杀策略"),"播完当前 · 忽略新声音");
+    assert.equal(selection("短提示音连续击杀策略"),"打断并播放新声音");
+    const priorSounds=sounds.length;hit();hit();
+    assert.equal(sounds.length,priorSounds+2,"a new style must restart its busy short cue");
     select("风格",first.name);
     assert.equal(selection("短提示音最长播放时间"),"7 秒");
     assert.equal(selection("短提示音连续击杀策略"),"打断并播放新声音");
@@ -569,7 +574,7 @@ async function audioCheck(){
     const restored=visible(openHub()).find(w=>w.name==="CheckBox");
     bindings.get(restored.GetAddress())(restored,[true]);flush();
     hit();assert.equal(sounds.length,before+1);assert.equal(setting("runtime").stages.lastKill.count,1);
-    console.log("Audio profiles: default suppression, cap, no queue, interrupt, style switch and persisted style toggle passed.");
+    console.log("Audio profiles: default interruption, saved finish policy, cap, no queue, style switch and persisted style toggle passed.");
 }
 async function layerCheck(){
     const data=JSON.parse(currentCatalog),layered=data.styles[0],legacy=data.styles[1];
@@ -581,9 +586,7 @@ async function layerCheck(){
     const musicVisible=()=>visible(openHub()).some(w=>w.text==="背景音乐连续击杀策略");
     assert(musicVisible());
     hit();const first=command().id;
-    hit();assert.equal(sounds.length,1);assert.equal(command().id,first);
-    select("短提示音连续击杀策略","打断并播放新声音");
-    hit();assert.equal(sounds.length,2);assert.equal(command().id,first);
+    hit();assert.equal(sounds.length,2,"built-in short cue should restart on the next kill");assert.equal(command().id,first);
     select("背景音乐连续击杀策略","打断并播放新声音");
     select("短提示音连续击杀策略","播完当前 · 忽略新声音");
     hit();assert.equal(sounds.length,2);assert.notEqual(command().id,first);
@@ -594,5 +597,29 @@ async function layerCheck(){
     assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicSeconds,1);
     console.log("Audio layers: independent admission, cutoff, style persistence and legacy-only UI passed.");
 }
-const test=scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
+async function weakpointCheck(){
+    const data=JSON.parse(currentCatalog),style=data.styles[0],ordinary=style.tiers[0];
+    // An icon-only replacement uses the ordinary cue and music for this rank.
+    const icon=style.weakpoint || style.tiers.at(-1);
+    style.weakpoint={folder:icon.folder,ms:icon.ms,soundMs:0};
+    ordinary.musicMs=9000;
+    currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
+    await start();advance(150);openHub();flush();
+    assert(!bindings.has(pawn.GetAddress()));
+    select("弱点击杀效果","开启");advance(1100);
+    const damage=(remaining,weak)=>bindings.get(pawn.GetAddress())(pawn,[null,50,1,remaining,weak,false]);
+    const hit=(n)=>{local().stats.props.TotalKills+=n;advance(150);};
+    const tail=()=>portraitFiles(rendered()).filter(f=>f.startsWith("media/")).at(-1);
+    damage(0,true);hit(1);
+    assert(tail().startsWith(icon.folder+"/"));assert.equal(sounds.at(-1),ordinary.folder+"/sound.wav");
+    assert.equal(JSON.parse(store.get(saveDir+"music-control/command.json")).folder,ordinary.folder);
+    select("击杀条展示","平铺");damage(10,true);hit(1);
+    assert(tail().startsWith(ordinary.folder+"/"));
+    assert(portraitFiles(rendered()).some(f=>f.startsWith(icon.folder+"/")),"first row slot lost its replacement");
+    damage(0,true);hit(2);assert(tail().startsWith(ordinary.folder+"/"));
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+style.id+".json")).weakEnabled,true);
+    select("弱点击杀效果","关闭");assert(!bindings.has(pawn.GetAddress()));
+    console.log("Weakpoint: opt-in, icon-only inheritance, row history, mixed kills and unbind passed.");
+}
+const test=scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
 test().catch(e=>{console.error(e);process.exitCode=1;});

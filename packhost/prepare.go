@@ -21,20 +21,23 @@ type preparedTier struct {
 	Ms      []int  `json:"ms"`
 }
 type preparedStyle struct {
-	Counter string         `json:"counter,omitempty"`
-	ID      string         `json:"id"`
-	Name    string         `json:"name"`
-	Window  int            `json:"windowMs"`
-	Tiers   []preparedTier `json:"tiers"`
+	Weakpoint *preparedTier  `json:"weakpoint,omitempty"`
+	Counter   string         `json:"counter,omitempty"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Window    int            `json:"windowMs"`
+	Tiers     []preparedTier `json:"tiers"`
 }
 
 func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool {
-	if !cachedFile(filepath.Join(dir, "sound.wav"), wavSize) {
-		return false
-	}
-	for step := 10; step < 100; step += 10 {
-		if !cachedFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)), wavSize) {
+	if wavSize > 0 {
+		if !cachedFile(filepath.Join(dir, "sound.wav"), wavSize) {
 			return false
+		}
+		for step := 10; step < 100; step += 10 {
+			if !cachedFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)), wavSize) {
+				return false
+			}
 		}
 	}
 	if musicSize > 0 {
@@ -73,11 +76,15 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 		prev = end
 	}
 	dir := filepath.Join(root, filepath.FromSlash(p.Folder))
-	waveInfo, err := os.Stat(t.wave)
-	if err != nil {
-		return p, err
+	var waveSize int64
+	if t.wave != "" {
+		info, e := os.Stat(t.wave)
+		if e != nil {
+			return p, e
+		}
+		waveSize = info.Size()
 	}
-	if tierReady(dir, len(t.frames), waveInfo.Size(), int64(len(t.music))) {
+	if tierReady(dir, len(t.frames), waveSize, int64(len(t.music))) {
 		return p, nil
 	}
 	if err = os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
@@ -102,13 +109,6 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 			return p, closeErr
 		}
 	}
-	wav, err := os.ReadFile(t.wave)
-	if err != nil {
-		return p, err
-	}
-	if err = os.WriteFile(filepath.Join(tmp, "sound.wav"), wav, 0644); err != nil {
-		return p, err
-	}
 	if t.musicMs > 0 {
 		if err = os.WriteFile(filepath.Join(tmp, "music.wav"), t.music, 0644); err != nil {
 			return p, err
@@ -117,8 +117,17 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 			return p, err
 		}
 	}
-	if err = volumeFiles(tmp, "sound", wav); err != nil {
-		return p, err
+	if waveSize > 0 {
+		wav, err := os.ReadFile(t.wave)
+		if err != nil {
+			return p, err
+		}
+		if err = os.WriteFile(filepath.Join(tmp, "sound.wav"), wav, 0644); err != nil {
+			return p, err
+		}
+		if err = volumeFiles(tmp, "sound", wav); err != nil {
+			return p, err
+		}
 	}
 	return p, publishCache(tmp, dir)
 }
@@ -189,6 +198,19 @@ func prepare(source, saved string) error {
 			out.Tiers = append(out.Tiers, p)
 		}
 		if len(out.Tiers) == len(s.tiers) {
+			if s.weakpointPath != "" {
+				t, err := loadTier(s.weakpointPath, filepath.Join(root, "audio-cache"), 0)
+				if err == nil {
+					var p preparedTier
+					p, err = prepareTier(root, t)
+					if err == nil {
+						out.Weakpoint = &p
+					}
+				}
+				if err != nil {
+					warnings = append(warnings, fmt.Sprintf("%s weakpoint: %v", id, err))
+				}
+			}
 			result = append(result, out)
 		}
 	}

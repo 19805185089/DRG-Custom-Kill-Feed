@@ -1,5 +1,10 @@
 {
   "messages": {
+    "preview.weakHit": "Simulate weakpoint kill +1",
+    "normalKill": "Normal kill",
+    "weakpoint": "Weakpoint kill feedback",
+    "weakOff": "Off",
+    "weakOn": "On",
     "musicVolume": "Music volume",
     "musicLimit": "Maximum music duration",
     "musicMode": "Music on consecutive kills",
@@ -95,6 +100,16 @@
     "ow-red-skull": "Overwatch · Red Skull",
     "crossfire-classic": "CrossFire · Classic Eight-Kill Streak",
     "crossfire-holy": "CrossFire · Holy Crab",
+    "crossfire-chinese": "CrossFire · Flying Tigers",
+    "crossfire-english-bl": "CrossFire · Gold Wings BL",
+    "crossfire-fox": "CrossFire · Blue Star Fox",
+    "crossfire-bope": "CrossFire · Tactical Compass BOPE",
+    "crossfire-tunannan": "CrossFire · Tenth Anniversary",
+    "crossfire-empress": "CrossFire · Golden Empress GR",
+    "crossfire-zero": "CrossFire · Crystal Zero",
+    "crossfire-alyssa": "CrossFire · Crimson Alyssa BL",
+    "crossfire-pandora": "CrossFire · Pumpkin Pandora",
+    "crossfire-aoi": "CrossFire · Neon Aoi",
     "valorant-reaver": "VALORANT · Reaver",
     "valorant-prelude-to-chaos": "VALORANT · Prelude to Chaos",
     "valorant-classic": "VALORANT · Default"

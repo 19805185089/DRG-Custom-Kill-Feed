@@ -1,6 +1,5 @@
 export function audioDefaults(styleId) {
-    if (styleId === "ow-red-skull") return {playMode: "interrupt", musicSeconds: 15};
-    return {playMode: "finish", musicSeconds: 3};
+    return {playMode: "interrupt", musicSeconds: styleId === "ow-red-skull" ? 15 : 3};
 }
 
 export function volumeStep(value) {

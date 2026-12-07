@@ -4,11 +4,15 @@ import {createHUD} from "./hud.js";
 import {createHub} from "./hub.js";
 
 import {audioDefaults,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
+import {weakpointTracker,weakpointTier} from "./weakpoint.js";
+const weakTracker=weakpointTracker(),weakRanks=new Set();
+let weakEnabled=false;
+function clearWeak(){weakTracker.reset();weakRanks.clear();}
 const dir=getGameDirectory()+"/Saved/SaveGames/Mods/Custom Kill Feed";
 let volume=100,layout="counter",scale=150,offsetY=defaultVerticalOffset,showNumbers=true,feedbackRevision=0;
 let playerRef=null,styles=[],active=null,pc=null,travel=false,lastLookup=0,lastPoll=0,lastHub=0,lastCatalog=0;
 let fingerprint="",lastMessage="",lastReport=0;
-let enabled=true,maxSeconds=3,playMode="finish",musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
+let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
 const playing={sound:null,music:null};
 const profiles=new Map();
 const pendingSettings=new Map(),editedSettings=new Set();
@@ -32,6 +36,7 @@ function applyProfile(style){
     }
     const defaults=audioDefaults(style.id);
     enabled=p.enabled!==false;
+    weakEnabled=p.weakEnabled===true;
     musicVolume=volumeStep(p.musicVolume);
     musicSeconds=Number.isInteger(p.musicSeconds)?Math.min(20,Math.max(1,p.musicSeconds)):defaults.musicSeconds;
     musicMode=p.musicMode==="interrupt"?"interrupt":"finish";
@@ -41,12 +46,12 @@ function applyProfile(style){
     offsetY=verticalOffset(p.offsetY ?? readSetting("offset-y.json",defaultVerticalOffset,verticalOffset));
     showNumbers=(p.showNumbers ?? readSetting("show-count.json",true,value=>value!==false))!==false;
     maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):3;
-    playMode=(p.playMode ?? defaults.playMode)==="interrupt"?"interrupt":"finish";
+    playMode=p.playMode==="finish"?"finish":defaults.playMode;
 }
 function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
 function saveProfile(){
     if(!active)return;
-    const file=profileFile(active),values={enabled,musicVolume,musicSeconds,musicMode,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
+    const file=profileFile(active),values={enabled,...(active.weakpoint?{weakEnabled}:{}),musicVolume,musicSeconds,musicMode,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
     profiles.set(file,values);saveSetting(file,values);
 }
 function flushSettings(){
@@ -106,12 +111,12 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.3",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.4",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
     const wasEnabled=enabled;
-    stopPlayback();active=picked;applyProfile(active);
+    clearWeak();stopPlayback();active=picked;applyProfile(active);
     if(wasEnabled!==enabled){
         resetMission();hud.reset(false);clearPagePreview(false);
         if(enabled && !travel)sample(Date.now());
@@ -132,7 +137,7 @@ function playTier(tier,diagnostic,force=false,only=null){
         if(!level){stages[key]="Muted";continue;}
         if(playing[track] && !force && mode==="finish"){stages[key]="Finishing current clip";continue;}
         try{
-            if(music){musicCommand(tier.folder,level);stages[key]="Submitted: "+tier.folder;}
+            if(music){musicCommand(tier.musicFolder||tier.folder,level);stages[key]="Submitted: "+tier.folder;}
             else stages[key]=hud.preview(tier);
             playing[track]={start:Date.now(),duration:(music?tier.musicMs:tier.soundMs)||Infinity};
         }catch(e){stage(key,"Sound failed: "+String(e));}
@@ -159,7 +164,7 @@ function preparePreview(kind,mount){
         const now=Date.now(),count=demoCount||1,tier=tierForCount(active.tiers,count);
         const live=lastHit && ((lastHit.timing && now<lastHit.timing.until) || (lastHit.retryAt && now<lastHit.retryUntil));
         if(sound && sound===soundRequest && revision===feedbackRevision && (kind!=="style" || !live))
-            playTier(kind==="musicVolume" && !tier.musicMs ? active.tiers.find(t=>t.musicMs) || tier : tier,
+            playTier(kind==="musicVolume" && !tier.musicMs ? active.tiers.find(t=>t.musicMs) || (active.weakpoint?.musicMs?active.weakpoint:tier) : tier,
                 "previewSound",audioOnly || kind==="style",kind==="musicVolume"?"music":kind==="cueVolume"?"sound":null);
         if((kind==="style" || kind==="visual") && revision===feedbackRevision && live && lastHit.timing && !lastHit.retryAt)
             drawMission(now);
@@ -169,6 +174,7 @@ function preparePreview(kind,mount){
     };
 }
 const hub=createHub({
+    getWeak:()=>weakEnabled,changeWeak:value=>{clearWeak();weakEnabled=value;saveProfile();},
     getStyles:()=>styles,getActive:()=>active,choose,getEnabled:()=>enabled,changeEnabled,
     getLimit:()=>maxSeconds,changeLimit,getMode:()=>playMode,changeMode,
     getMusicVolume:()=>musicVolume,changeMusicVolume,getMusicLimit:()=>musicSeconds,changeMusicLimit,getMusicMode:()=>musicMode,changeMusicMode,
@@ -188,6 +194,7 @@ function loadCatalog(){
     const previous=active;active=styles.find(s=>s.id===id)||styles[0];
     if(!previous || previous.id!==active.id){stopPlayback();applyProfile(active);}
     if(refreshing){
+        clearWeak();
         feedbackRevision++;hud.reset(false);
         if(lastHit && lastHit.timing && Date.now()<lastHit.timing.until)drawMission(Date.now());
     }
@@ -197,11 +204,18 @@ function loadCatalog(){
 }
 let trackedOwner=null,previousRaw=null,diagnosticAt=-Infinity;
 function resetMission(){
-    pc=playerRef=null;trackedOwner=previousRaw=null;lastHit=null;chain.clear();diagnosticAt=-Infinity;
+    clearWeak();pc=playerRef=null;trackedOwner=previousRaw=null;lastHit=null;chain.clear();diagnosticAt=-Infinity;
 }
 function sample(now){
     if(now-lastLookup>=1000 || !lastLookup){
         lastLookup=now;playerRef=localMissionPlayer();pc=playerRef&&playerRef.pc;
+        if(active.weakpoint && weakEnabled){
+            try{
+                if(!playerRef)clearWeak();
+                stage("weakpoint",playerRef?weakTracker.bind(playerRef):"Waiting for local miner");
+            }
+            catch(e){weakTracker.reset();stage("weakpoint","Unavailable: "+e);}
+        }
     }
     if(!usable(pc)){stage("stats","Waiting for local player");return;}
     const stats=localStats(playerRef);
@@ -209,16 +223,23 @@ function sample(now){
     const key=identity(stats),raw=field(stats,"TotalKills");
     if(!Number.isSafeInteger(raw)||raw<0){stage("stats","TotalKills unavailable");return;}
     if(trackedOwner!==key || raw<previousRaw){
-        trackedOwner=key;previousRaw=raw;diagnosticAt=-Infinity;lastHit=null;
+        weakTracker.consume(-1,now);weakRanks.clear();trackedOwner=key;previousRaw=raw;diagnosticAt=-Infinity;lastHit=null;
         stages.source={world:playerRef.source,component:key,property:"TotalKills",baseline:raw};
     }
     const delta=raw-previousRaw;previousRaw=raw;
     stage("stats","Ready: "+key);
     const hit=chain.sample(key,raw,now,active);
+    const weak=active.weakpoint && weakEnabled && weakTracker.consume(delta,now);
     if(!hit)return;
+    if(weakRanks.size){
+        if(hit.count===delta)weakRanks.clear();
+        else for(const rank of weakRanks)if(rank<=hit.count-6)weakRanks.delete(rank);
+    }
+    if(weak)weakRanks.add(hit.count);
     feedbackRevision++;
     stages.lastKill={style:active.id,time:now,total:raw,delta,count:hit.count,tier:hit.tier.kills};
-    playTier(hit.tier,"audio");
+    if(active.weakpoint && weakEnabled)stages.lastKill.weakpoint=!!weak;
+    playTier(weakpointTier(hit.tier,weak && active.weakpoint),"audio");
     lastHit={owner:identity(pc),count:hit.count,timing:null,retryAt:0,retryUntil:0,attempts:0};
     drawMission(now);
 }
@@ -234,10 +255,10 @@ function drawMission(now){
     const hit=lastHit;
     if(!hit || !usable(pc) || identity(pc)!==hit.owner)return;
     hit.attempts++;hit.retryAt=0;
-    const tier=tierForCount(active.tiers,hit.count);
+    const tier=weakpointTier(tierForCount(active.tiers,hit.count),weakRanks.has(hit.count) && active.weakpoint);
     const firstDisplay=stages.hud!=="Mission feedback submitted";
     try{
-        hit.timing=hud.show(pc,tier,hit.count,active.counter,active,{timing:hit.timing});
+        hit.timing=hud.show(pc,tier,hit.count,active.counter,active,{timing:hit.timing,weakRanks});
         hit.attempts=0;
         if(hit.timing.numbersError)stage("numbers","Using text counter: "+hit.timing.numbersError);
         else if(stages.numbers)stages.numbers="Ready";

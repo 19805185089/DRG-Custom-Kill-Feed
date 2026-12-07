@@ -44,6 +44,9 @@ func serveMusic(saved string, started int64) error {
 	}
 	allowed := map[string]bool{}
 	for _, s := range catalog.Styles {
+		if s.Weakpoint != nil && s.Weakpoint.MusicMs > 0 {
+			allowed[s.Weakpoint.Folder] = true
+		}
 		for _, t := range s.Tiers {
 			if t.MusicMs > 0 {
 				allowed[t.Folder] = true

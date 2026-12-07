@@ -39,7 +39,13 @@ def compact_styles(styles, js, encoded):
         for name in ("style.json", "counter.png"):
             if (folder / name).is_file():
                 shutil.copyfile(folder / name, dest / name)
+        manifest = json.loads((folder / "style.json").read_text())
+        tier_files = {tier["file"] for tier in manifest["tiers"]}
         for tier in sorted(folder.glob("*.webpack")):
+            if tier.name == manifest.get("weakpoint"):
+                shutil.copyfile(tier, dest / tier.name)
+                if tier.name not in tier_files:
+                    continue
             with ZipFile(tier) as archive:
                 ms = json.loads(archive.read("tier.json"))["frameMs"]
                 frames = [frame_key(archive.read(f"frames/{i:03}.png")) for i in range(len(ms))]

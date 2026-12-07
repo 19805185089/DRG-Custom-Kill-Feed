@@ -38,6 +38,12 @@ def build(source, target):
             icon = webp if webp.is_file() else stem.with_suffix(".png")
             music = stem.with_suffix(".music.wav")
             pack(icon, stem.with_suffix(".wav"), result / file, music if music.is_file() else None)
+        weak = style.get("weakpoint")
+        if weak:
+            if not isinstance(weak, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+[.]webpack", weak):
+                raise ValueError("Invalid weakpoint pack filename")
+            if not (result / weak).exists():
+                (result / weak).write_bytes((source / weak).read_bytes())
         atlas = source / "counter.png"
         if atlas.exists():
             if atlas.stat().st_size > 1024 * 1024:

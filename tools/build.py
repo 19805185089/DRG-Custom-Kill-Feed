@@ -19,9 +19,9 @@ from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
-release = "Custom-Kill-Feed-MintCat-1.0.3.zip"
-extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.3.zip"
-overlay = "Custom-Kill-Feed-Styles-1.0.3.zip"
+release = "Custom-Kill-Feed-MintCat-1.0.4.zip"
+extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.4.zip"
+overlay = "Custom-Kill-Feed-Styles-1.0.4.zip"
 page_names = {"en": "Kill-Feed-Preview.html", "zh-CN": "连杀验收台.html"}
 
 def write_installer(package, target):
@@ -37,7 +37,8 @@ def write_installer(package, target):
 def unpack_extensions(destination, extra_packages=()):
     notes = []
     destination.mkdir()
-    for package in [*sorted((root / "extensions").glob("*.zip")), *extra_packages]:
+    extensions = root / "extensions"
+    for package in [*sorted(extensions.glob("*.zip")), *sorted((extensions / "CF").glob("*.zip")), *extra_packages]:
         with zipfile.ZipFile(package) as archive:
             names = archive.namelist()
             manifests = [n for n in names if re.fullmatch(r"Styles/[^/]+/style[.]json", n)]
@@ -52,8 +53,10 @@ def unpack_extensions(destination, extra_packages=()):
                 data = archive.read(manifest)
                 (folder / "style.json").write_bytes(data)
                 prefix = f"Styles/{style_id}/"
-                for tier in json.loads(data)["tiers"]:
-                    filename = tier["file"]
+                spec = json.loads(data)
+                files = [tier["file"] for tier in spec["tiers"]]
+                if spec.get("weakpoint"): files.append(spec["weakpoint"])
+                for filename in files:
                     if not re.fullmatch(r"[A-Za-z0-9_-]+[.]webpack", filename):
                         raise ValueError(f"{package.name}: invalid tier filename {filename}")
                     (folder / filename).write_bytes(archive.read(prefix + filename))
