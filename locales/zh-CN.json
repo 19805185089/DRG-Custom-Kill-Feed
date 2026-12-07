@@ -13,6 +13,7 @@
     "secondsValue": "{0} 秒",
     "playMode": "短提示音连续击杀策略",
     "finishClip": "播完当前 · 忽略新声音",
+    "queueClip": "排队播放 · 最多 6 项",
     "interruptClip": "打断并播放新声音",
     "simulate": "模拟击杀 +1",
     "listen": "试听",

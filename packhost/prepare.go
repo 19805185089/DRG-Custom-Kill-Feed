@@ -14,11 +14,12 @@ import (
 )
 
 type preparedTier struct {
-	MusicMs int    `json:"musicMs,omitempty"`
-	SoundMs int    `json:"soundMs"`
-	Kills   int    `json:"kills"`
-	Folder  string `json:"folder"`
-	Ms      []int  `json:"ms"`
+	MusicKey string `json:"musicKey,omitempty"`
+	MusicMs  int    `json:"musicMs,omitempty"`
+	SoundMs  int    `json:"soundMs"`
+	Kills    int    `json:"kills"`
+	Folder   string `json:"folder"`
+	Ms       []int  `json:"ms"`
 }
 type preparedStyle struct {
 	AudioDefaults json.RawMessage `json:"audioDefaults,omitempty"`
@@ -60,6 +61,9 @@ func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool 
 }
 func prepareTier(root string, t tier) (preparedTier, error) {
 	p := preparedTier{Kills: t.kills, SoundMs: t.soundMs, MusicMs: t.musicMs}
+	if t.musicMs > 0 {
+		p.MusicKey = fmt.Sprintf("%x", sha256.Sum256(t.music))
+	}
 	file, err := os.Open(t.path)
 	if err != nil {
 		return p, err

@@ -3,7 +3,8 @@ const decoder = new TextDecoder();
 const player = new Audio(),musicPlayer=new Audio();
 const game = counter();
 let styles = [], owned = [], active, kills = 0, chain = 0, last = -Infinity, shown, frameIndex = -1, busy = false;
-let playback = null;
+let playback = null, musicPlayingKey;
+const soundQueue=[], musicQueue=[];
 const mib = 1024 * 1024;
 
 function requireValue(value, message) { if (!value) throw new Error(message); }
@@ -84,7 +85,10 @@ async function readTier(bytes,kills,urls,optional=false) {
   }
   if(wav)checkWave(wav);
   if(bg)checkWave(bg);
-  return {kills,frames,ms,music:bg?blobURL(bg,"audio/wav",urls):null,sound:wav?blobURL(wav,"audio/wav",urls):null,duration:ms.reduce((a,b)=>a+b,0)};
+  const musicKey=bg && globalThis.crypto?.subtle
+    ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bg)),b=>b.toString(16).padStart(2,"0")).join("")
+    : undefined;
+  return {kills,frames,ms,musicKey,music:bg?blobURL(bg,"audio/wav",urls):null,sound:wav?blobURL(wav,"audio/wav",urls):null,duration:ms.reduce((a,b)=>a+b,0)};
 }
 async function readBuiltinTier(map,library,spec,kills,urls,shared) {
   const ms=spec.frameMs;
@@ -112,7 +116,7 @@ async function readBuiltinTier(map,library,spec,kills,urls,shared) {
   }
   const sound=await media(spec.sound,".wav","audio/wav");
   const bg=spec.music?await media(spec.music,".wav","audio/wav"):null;
-  return {kills,frames,ms,music:bg?.url,sound:sound.url,duration:ms.reduce((a,b)=>a+b,0)};
+  return {kills,frames,ms,musicKey:spec.music,music:bg?.url,sound:sound.url,duration:ms.reduce((a,b)=>a+b,0)};
 }
 async function readStyles(map,urls) {
   const paths=Object.keys(map).filter(k=>/(^|\/)style\.json$/.test(k) && !k.includes("__MACOSX/")).sort();
@@ -185,7 +189,7 @@ function loadProfile(){
   $("musicFields").hidden=!active.weakpoint?.music && !active.tiers.some(t=>t.music);
   $("musicVolume").value=100*(Number.isFinite(p.musicVolume)?Math.max(0,Math.min(1,p.musicVolume)):1);
   $("musicLimit").value=Number.isInteger(p.musicLimit)?p.musicLimit:defaults.musicSeconds;
-  $("musicMode").value=(p.musicMode==="interrupt" || p.musicMode==="finish") ? p.musicMode : defaults.musicMode;
+  $("musicMode").value=playbackMode(p.musicMode,defaults.musicMode);
   showMusicValues();
   let legacyLayout;
   try{legacyLayout=localStorage.getItem("custom-kill-feed.layout");}catch(_){}
@@ -196,7 +200,7 @@ function loadProfile(){
   $("volume").value=Math.round(player.volume*100);$("volLabel").textContent=$("volume").value+"%";
   maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):defaults.soundSeconds;
   $("maxSeconds").value=maxSeconds;$("limitLabel").textContent=tr("secondsValue",maxSeconds);
-  playMode=(p.playMode==="interrupt" || p.playMode==="finish") ? p.playMode : defaults.playMode;$("playMode").value=playMode;
+  playMode=playbackMode(p.playMode,defaults.playMode);$("playMode").value=playMode;
   $("numbersField").hidden=layout==="row";
 }
 
@@ -249,10 +253,14 @@ $("layout").onchange=()=>{
   saveProfile();
   applyLayout();
 };
+function stopPreviewAudio(){
+  soundQueue.length=musicQueue.length=0;
+  musicPlayer.pause();player.pause();playback=null;musicPlayingKey=undefined;
+}
 function reset() {
   weakRanks.clear();
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
-  musicPlayer.pause();player.pause(); playback=null; game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
+  stopPreviewAudio(); game.clear(); kills=chain=0; last=-Infinity; shown=null; frameIndex=-1;
   game.sample("preview",0,0,active); delete $("hit").dataset.threshold;
   $("count").textContent="0"; $("combo").textContent=""; $("remaining").textContent=tr("waitingKill"); $("bar").style.transform="scaleX(0)";
   $("stageLabel").textContent=active.name+tr("ready");
@@ -264,7 +272,7 @@ function selectStyle(keepStreak=false) {
   $("detail").textContent=tr(active.single?"singleWindow":"window",active.windowMs/1000);
   const now=performance.now();
   if(!keepStreak || !chain || now-last>=active.windowMs){reset();return;}
-  musicPlayer.pause();player.pause(); playback=null;
+  stopPreviewAudio();
   shown=active.tiers.filter(t=>t.kills<=chain).at(-1);
   $("previousIcon").hidden=true; $("icon").style.opacity=1;
   $("icon").src=shown.frames.at(-1); $("icon").classList.remove("gone");
@@ -303,7 +311,11 @@ function render(now) {
     frameIndex=i;
   }
 }
-function tick(now) { render(now); requestAnimationFrame(tick); }
+function advanceAudioQueue() {
+  if(soundQueue.length && (player.paused || player.ended))startCue(soundQueue.shift());
+  if(musicQueue.length && (musicPlayer.paused || musicPlayer.ended))startMusic(musicQueue.shift());
+}
+function tick(now) { advanceAudioQueue();render(now);requestAnimationFrame(tick); }
 requestAnimationFrame(tick);
 player.onended=()=>{
   if(playback && player.ended)playback.endedAt=performance.now();
@@ -327,22 +339,35 @@ function hit(weak){
   if(replacement){
     const visual=replacement.frames.length?replacement:shown;
     shown={...shown,frames:visual.frames,ms:visual.ms,duration:visual.duration,
-      sound:replacement.sound||shown.sound,music:replacement.music||shown.music};
+      sound:replacement.sound||shown.sound,music:replacement.music||shown.music,
+      musicKey:replacement.music?replacement.musicKey:shown.musicKey};
   }
   if(layout==="row")fillRow(chain);
   last=now;frameIndex=-1;
   $("count").textContent=chain; drawDigits(chain); $("icon").classList.remove("gone"); $("stageLabel").textContent=active.name+" / "+(replacement?tr("weakpoint"):tr("normalKill"));
   $("hit").dataset.threshold=shown.kills;
-  if(shown.music && musicPlayer.volume && ($("musicMode").value==="interrupt" || musicPlayer.paused || musicPlayer.ended || musicPlayer.currentTime>=Number($("musicLimit").value))){
-    musicPlayer.src=shown.music;
-    musicPlayer.play().catch(e=>{if(e.name!=="AbortError")statusLine(tr("audioError")+e.message,true);});
+  advanceAudioQueue();
+  if(shown.music && musicPlayer.volume){
+    const mode=$("musicMode").value;
+    const cue={src:shown.music,key:active.audioDefaults?.musicDeduplicate===true?shown.musicKey:undefined};
+    if(mode==="interrupt" || musicPlayer.paused || musicPlayer.ended)startMusic(cue);
+    else if(mode==="queue")enqueueAudio(musicQueue,cue,musicPlayingKey);
   }
-  if(!player.volume || (playMode==="finish" && !player.paused && !player.ended && player.currentTime<maxSeconds)){
-    render(now);return;
+  if(shown.sound && player.volume){
+    const cue={src:shown.sound,hit:kills};
+    if(playMode==="interrupt" || player.paused || player.ended)startCue(cue);
+    else if(playMode==="queue")enqueueAudio(soundQueue,cue);
   }
-  const request=playback={endedAt:null,hit:kills};
-  player.pause(); player.src=shown.sound;
   render(now);
+}
+function startMusic({src,key}){
+  musicPlayingKey=key;
+  musicPlayer.src=src;
+  musicPlayer.play().catch(e=>{if(e.name!=="AbortError")statusLine(tr("audioError")+e.message,true);});
+}
+function startCue({src,hit}){
+  const request=playback={endedAt:null,hit};
+  player.pause();player.src=src;
   player.play().catch(e=>{
     if(playback!==request)return;
     playback=null;
@@ -352,6 +377,7 @@ function hit(weak){
 let musicTimer;
 function showMusicValues(){
   musicPlayer.volume=Number($("musicVolume").value)/100;
+  if(!musicPlayer.volume)musicQueue.length=0;
   $("musicVolLabel").textContent=$("musicVolume").value+"%";
   $("musicLimitLabel").textContent=tr("secondsValue",Number($("musicLimit").value));
 }
@@ -364,7 +390,7 @@ function checkMusicLimit(){
 }
 musicPlayer.onplaying=checkMusicLimit;
 $("musicVolume").oninput=$("musicLimit").oninput=()=>{showMusicValues();checkMusicLimit();saveProfile();};
-$("musicMode").onchange=saveProfile;
+$("musicMode").onchange=()=>{musicQueue.length=0;saveProfile();};
 function checkLimit(){
   clearTimeout(limitTimer);
   if(player.paused || player.ended)return;
@@ -378,10 +404,10 @@ $("maxSeconds").oninput=()=>{
   maxSeconds=Number($("maxSeconds").value);$("limitLabel").textContent=tr("secondsValue",maxSeconds);
   saveProfile();checkLimit();
 };
-$("playMode").onchange=()=>{playMode=$("playMode").value;saveProfile();};
+$("playMode").onchange=()=>{playMode=$("playMode").value;soundQueue.length=0;saveProfile();};
 $("volume").oninput=()=>{
   player.volume=Number($("volume").value)/100; $("volLabel").textContent=$("volume").value+"%";
-  if(!player.volume){player.pause();playback=null;}
+  if(!player.volume){soundQueue.length=0;player.pause();playback=null;}
   saveProfile();
 };
 $("reset").onclick=()=>{if(active)reset();};

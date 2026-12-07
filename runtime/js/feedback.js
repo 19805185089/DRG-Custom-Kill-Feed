@@ -1,10 +1,23 @@
+export const maxAudioTasks = 6;
+
+export function playbackMode(value, fallback) {
+    return value === "interrupt" || value === "finish" || value === "queue" ? value : fallback;
+}
+
+export function enqueueAudio(queue, task, activeKey) {
+    if(task.key && (task.key === activeKey || queue.some(item=>item.key === task.key)))return false;
+    if(queue.length >= maxAudioTasks - 1)return false;
+    queue.push(task);
+    return true;
+}
+
 export function audioDefaults(config = {}) {
     const seconds = value => Number.isInteger(value) && value >= 1 && value <= 20 ? value : 3;
     return {
         soundSeconds: seconds(config?.soundSeconds),
         musicSeconds: seconds(config?.musicSeconds),
-        playMode: config?.playMode === "finish" ? "finish" : "interrupt",
-        musicMode: config?.musicMode === "interrupt" ? "interrupt" : "finish"
+        playMode: playbackMode(config?.playMode,"interrupt"),
+        musicMode: playbackMode(config?.musicMode,"finish")
     };
 }
 

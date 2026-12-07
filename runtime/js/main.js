@@ -3,7 +3,7 @@ import {counter,tierForCount} from "./streak.js";
 import {createHUD} from "./hud.js";
 import {createHub} from "./hub.js";
 
-import {audioDefaults,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
+import {audioDefaults,playbackMode,enqueueAudio,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
 import {weakpointTracker,weakpointTier} from "./weakpoint.js";
 const weakTracker=weakpointTracker(),weakRanks=new Set();
 let weakEnabled=false;
@@ -14,6 +14,7 @@ let playerRef=null,styles=[],active=null,pc=null,travel=false,lastLookup=0,lastP
 let fingerprint="",lastMessage="",lastReport=0;
 let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
 const playing={sound:null,music:null};
+const waiting={sound:[],music:[]};
 const profiles=new Map();
 const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
@@ -39,14 +40,14 @@ function applyProfile(style){
     weakEnabled=p.weakEnabled===true;
     musicVolume=volumeStep(p.musicVolume);
     musicSeconds=Number.isInteger(p.musicSeconds)?Math.min(20,Math.max(1,p.musicSeconds)):defaults.musicSeconds;
-    musicMode=(p.musicMode==="interrupt" || p.musicMode==="finish") ? p.musicMode : defaults.musicMode;
+    musicMode=playbackMode(p.musicMode,defaults.musicMode);
     volume=volumeStep(p.volume ?? readSetting("volume.json",100,volumeStep));
     layout=displayMode(p.layout ?? readSetting("display.json","counter",displayMode));
     scale=scalePercent(p.scale ?? readSetting("size.json",150,scalePercent));
     offsetY=verticalOffset(p.offsetY ?? readSetting("offset-y.json",defaultVerticalOffset,verticalOffset));
     showNumbers=(p.showNumbers ?? readSetting("show-count.json",true,value=>value!==false))!==false;
     maxSeconds=Number.isInteger(p.maxSeconds)?Math.min(20,Math.max(1,p.maxSeconds)):defaults.soundSeconds;
-    playMode=(p.playMode==="interrupt" || p.playMode==="finish") ? p.playMode : defaults.playMode;
+    playMode=playbackMode(p.playMode,defaults.playMode);
 }
 function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
 function saveProfile(){
@@ -82,24 +83,30 @@ function stopTrack(track){
     else if(typeof stopSound==="function")stopSound();
     playing[track]=null;
 }
-function stopPlayback(){stopTrack("sound");stopTrack("music");}
+function clearAudioQueue(track){waiting[track].length=0;}
+function stopPlayback(){
+    for(const track of ["sound","music"]){clearAudioQueue(track);stopTrack(track);}
+}
 function checkPlayback(now){
     for(const track of ["sound","music"]){
-        const cue=playing[track];if(!cue)continue;
-        const elapsed=now-cue.start;
-        if(elapsed>=cue.duration)playing[track]=null;
-        else if(elapsed>=(track==="music"?musicSeconds:maxSeconds)*1000)stopTrack(track);
+        const cue=playing[track];
+        if(cue){
+            const elapsed=now-cue.start;
+            if(elapsed>=cue.duration)playing[track]=null;
+            else if(elapsed>=(track==="music"?musicSeconds:maxSeconds)*1000)stopTrack(track);
+        }
+        if(!playing[track] && waiting[track].length)startTrack(track,waiting[track].shift());
     }
 }
 function changeVolume(value){
     volume=volumeStep(value);saveProfile();
-    if(!volume)stopTrack("sound");
+    if(!volume){clearAudioQueue("sound");stopTrack("sound");}
 }
 function changeLimit(value){maxSeconds=value;saveProfile();checkPlayback(Date.now());}
-function changeMode(value){playMode=value;saveProfile();}
-function changeMusicVolume(value){musicVolume=volumeStep(value);saveProfile();if(!musicVolume)stopTrack("music");}
+function changeMode(value){playMode=value;clearAudioQueue("sound");saveProfile();}
+function changeMusicVolume(value){musicVolume=volumeStep(value);saveProfile();if(!musicVolume){clearAudioQueue("music");stopTrack("music");}}
 function changeMusicLimit(value){musicSeconds=value;saveProfile();checkPlayback(Date.now());}
-function changeMusicMode(value){musicMode=value;saveProfile();}
+function changeMusicMode(value){musicMode=value;clearAudioQueue("music");saveProfile();}
 function changeEnabled(value){
     enabled=value;saveProfile();feedbackRevision++;
     stopPlayback();resetMission();hud.reset(false);clearPagePreview(false);
@@ -111,7 +118,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.6",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.7",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -124,6 +131,14 @@ function choose(id){
     saveSetting("selected.json",id);
     report("Selected "+id);
 }
+function startTrack(track,{tier,diagnostic,key}){
+    const music=track==="music",level=music?musicVolume:volume;
+    try{
+        if(music){musicCommand(tier.musicFolder||tier.folder,level);stages[diagnostic]="Submitted: "+tier.folder;}
+        else stages[diagnostic]=hud.preview(tier);
+        playing[track]={start:Date.now(),duration:(music?tier.musicMs:tier.soundMs)||Infinity,key};
+    }catch(e){stage(diagnostic,"Sound failed: "+String(e));}
+}
 function playTier(tier,diagnostic,force=false,only=null){
     if(!enabled)return;
     const now=Date.now();
@@ -135,12 +150,14 @@ function playTier(tier,diagnostic,force=false,only=null){
         const mode=music?musicMode:playMode,level=music?musicVolume:volume;
         const key=music?diagnostic+"Music":diagnostic;
         if(!level){stages[key]="Muted";continue;}
-        if(playing[track] && !force && mode==="finish"){stages[key]="Finishing current clip";continue;}
-        try{
-            if(music){musicCommand(tier.musicFolder||tier.folder,level);stages[key]="Submitted: "+tier.folder;}
-            else stages[key]=hud.preview(tier);
-            playing[track]={start:Date.now(),duration:(music?tier.musicMs:tier.soundMs)||Infinity};
-        }catch(e){stage(key,"Sound failed: "+String(e));}
+        const task={tier,diagnostic:key,key:music && active?.audioDefaults?.musicDeduplicate===true?tier.musicKey:undefined};
+        if(force)clearAudioQueue(track);
+        if(playing[track] && !force && mode!=="interrupt"){
+            if(mode==="queue")stages[key]=enqueueAudio(waiting[track],task,playing[track].key)?"Queued":"Skipped";
+            else stages[key]="Finishing current clip";
+            continue;
+        }
+        startTrack(track,task);
     }
 }
 // Coalesce only matching preview types; a volume click must not cancel a pending resize.
@@ -195,6 +212,7 @@ function loadCatalog(){
     if(!previous || previous.id!==active.id)stopPlayback();
     applyProfile(active);
     if(refreshing){
+        clearAudioQueue("sound");clearAudioQueue("music");
         clearWeak();
         feedbackRevision++;hud.reset(false);
         if(lastHit && lastHit.timing && Date.now()<lastHit.timing.until)drawMission(Date.now());

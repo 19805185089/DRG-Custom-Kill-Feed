@@ -597,6 +597,39 @@ async function layerCheck(){
     assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicSeconds,1);
     console.log("Audio layers: independent admission, cutoff, style persistence and legacy-only UI passed.");
 }
+async function queueCheck(deduplicate=false){
+    const data=JSON.parse(currentCatalog),style=data.styles[0];
+    style.audioDefaults={playMode:"queue",musicMode:"queue",soundSeconds:1,musicSeconds:1,musicDeduplicate:deduplicate};
+    const source=[...new Map(catalog.flatMap(s=>s.tiers).map(t=>[t.folder,t])).values()].slice(0,8);
+    const folder=k=>source[k-1].folder;
+    style.tiers=source.map((tier,i)=>({
+        ...tier,kills:i+1,soundMs:800,musicMs:5000,musicKey:String(Math.floor(i/3))
+    }));
+    const tracks=[];
+    const write=store.set.bind(store);
+    store.set=(key,value)=>{
+        if(key.endsWith("music-control/command.json")){
+            const {folder}=JSON.parse(value);
+            if(folder)tracks.push(folder);
+        }
+        return write(key,value);
+    };
+    currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
+    await start();advance(150);openHub();flush();
+    for(let i=1;i<=8;i++){local().stats.props.TotalKills++;advance(100);}
+    assert.equal(sounds.length,1);
+    assert.deepEqual(tracks,[folder(1)]);
+    for(let i=0;i<26;i++)advance(250);
+    const accepted=[1,2,3,4,5,6].map(folder);
+    assert.deepEqual(sounds,accepted.map(path=>path+"/sound.wav"));
+    assert.deepEqual(tracks,deduplicate?[1,4,7].map(folder):accepted);
+    for(let i=0;i<3;i++){local().stats.props.TotalKills++;advance(100);}
+    const before=[sounds.length,tracks.length];
+    leaveWorld();inCave=true;arrived();
+    for(let i=0;i<22;i++)advance(250);
+    assert.deepEqual([sounds.length,tracks.length],before);
+    console.log("Audio queues: FIFO, both track limits, overflow and map cleanup passed.");
+}
 async function weakpointCheck(){
     const data=JSON.parse(currentCatalog),style=data.styles[0],ordinary=style.tiers[0];
     // An icon-only replacement uses the ordinary cue and music for this rank.
@@ -621,5 +654,5 @@ async function weakpointCheck(){
     select("弱点击杀效果","关闭");assert(!bindings.has(pawn.GetAddress()));
     console.log("Weakpoint: opt-in, icon-only inheritance, row history, mixed kills and unbind passed.");
 }
-const test=scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
+const test=scenario==="--queue-check"?queueCheck:scenario==="--queue-dedup-check"?()=>queueCheck(true):scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
 test().catch(e=>{console.error(e);process.exitCode=1;});

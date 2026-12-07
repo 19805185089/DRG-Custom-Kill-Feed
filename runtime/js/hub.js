@@ -140,7 +140,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         dropdown(tr("offset"),positions,getOffsetY,changeOffsetY,"visual");
         dropdown(tr("volume"),percentages(0,100,10),getVolume,changeVolume,"cueVolume");
         const seconds=Array.from({length:20},(_,i)=>[i+1,tr("secondsValue",i+1)]);
-        const policies=[["finish",tr("finishClip")],["interrupt",tr("interruptClip")]];
+        const policies=[["finish",tr("finishClip")],["interrupt",tr("interruptClip")],["queue",tr("queueClip")]];
         dropdown(tr("maxSeconds"),seconds,getLimit,changeLimit,"visual");
         dropdown(tr("playMode"),policies,getMode,changeMode,"visual");
         const musicRows=[];
