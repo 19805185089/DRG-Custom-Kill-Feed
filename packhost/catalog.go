@@ -314,15 +314,23 @@ func catalogWithCache(root, cache string) ([]style, []error) {
 	if err != nil {
 		return nil, []error{err}
 	}
-	var out []style
-	var errs []error
+	roots := map[string]string{}
 	for _, d := range dirs {
-		if !d.IsDir() || (bundled != nil && !slices.Contains(bundled, d.Name())) {
-			continue
+		if d.IsDir() && (bundled == nil || slices.Contains(bundled, d.Name())) {
+			roots[d.Name()] = filepath.Join(root, "Styles", d.Name())
 		}
-		s, e := loadStyle(filepath.Join(root, "Styles", d.Name()), cache)
+	}
+	errs := addMintCatExtensions(root, roots)
+	var ids []string
+	for id := range roots {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []style
+	for _, id := range ids {
+		s, e := loadStyle(roots[id], cache)
 		if e != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", d.Name(), e))
+			errs = append(errs, fmt.Errorf("%s: %w", id, e))
 			continue
 		}
 		out = append(out, s)

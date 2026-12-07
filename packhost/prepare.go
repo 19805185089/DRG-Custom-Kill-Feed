@@ -165,6 +165,7 @@ func prepare(source, saved string) error {
 			}
 		}
 	}
+	issues = append(issues, addMintCatExtensions(source, styleRoots)...)
 	var names []string
 	for id := range styleRoots {
 		names = append(names, id)

@@ -28,20 +28,24 @@ description: 为深岩银河 Custom Kill Feed 制作、替换和验收击杀风�
 
 两轨各自处理连续击杀。「播完当前」会忽略该轨忙时的新触发，图标和计数照常更新。H 页按风格独立保存开关、展示设置、两轨音量、1～20 秒上限和播放策略。整套至少一档带配乐时才显示背景音乐设置。游戏和试玩页共用 `runtime/js/feedback.js` 的 `audioDefaults(styleId)`；`style.json` 的格式版本仍填 `1`。
 
-打包器优先选择 WebP。以下从 skill 目录运行，使用支持动画 WebP 的 Pillow。输出目录选尚未存在的新路径。
+打包器优先选择 WebP。以下从 skill 目录运行，使用支持动画 WebP 的 Pillow。默认交付 MintCat 追加 ZIP；风格 ID 使用稳定的小写英文、数字、下划线或连字符。
 
 ```json
 {"version":1,"name":"示例风格","windowMs":3500,"tiers":[{"kills":1,"file":"01.webpack"},{"kills":5,"file":"05.webpack"}]}
 ```
 
 ```sh
-python3 scripts/build_style.py path/to/source path/to/output/Styles/my-style
-python3 scripts/inspect_tiers.py path/to/output/Styles/my-style
+# 源目录名就是风格 ID，产物在其同级：CKF-Style-my-style.zip
+python3 scripts/build_style.py path/to/my-style
+# 已有打包好的风格目录时，直接套用同一模板
+python3 scripts/package_extension.py path/to/Styles/my-style dist/CKF-Style-my-style.zip
 ```
 
 首档为 1，随后严格递增，窗口范围为 100～600000 毫秒。档位文件名只含英文字母、数字、连字符或下划线，再加 `.webpack` 后缀，每包解压上限 32 MiB。单独替换一档可用 `python3 scripts/pack.py icon.webp sound.wav 05.webpack`。新风格采用独立目录 ID；替换已有风格时对齐它的 ID、清单和档位文件名。
 
-额外风格 ZIP 从 `Styles/<风格ID>/style.json` 开始，旁边放各档完整的 `.webpack`。关游戏后合并到 `FSD/Saved/SaveGames/Mods/Custom Kill Feed/`，重启按 H，在「Custom Kill Feed → 风格与音量」选择。MintCat 安装基础 Mod 用项目构建的整合 ZIP。旧 `CrystalStreak` 存档由加载器迁移。
+默认使用[固定模板](assets/mintcat/js/)生成独立 ZIP：根下为 `js/main.js`（仅用于 MintCat 识别）、`js/ckf-extension.json`（版本 1、唯一的 `styleId`）及 `js/Styles/<ID>/`（清单、档位、可选弱点和数字）。脚本支持 `--credits 来源文件`。每套用独立 ZIP 文件名，同一风格更新沿用原 ID 和文件名。普通扩展使用新的 ID；相同 ID 会覆盖主包内置风格并沿用其配置，存档中的手动覆盖优先。如果 MintCat 中出现同 ID 的两个扩展，只保留一个后重新应用。
+
+安装时在 MintCat 启用 UE4SS、Mod Hub、Custom Kill Feed 1.0.5 或更高版本主包和目标扩展，应用后重启，在 H 页选择风格。旧主包可以手动把 ZIP 内的 `js/Styles/` 合并到存档的 `FSD/Saved/SaveGames/Mods/Custom Kill Feed/Styles/`。旧式 `Styles/<ID>/` 包继续按原方式手动安装。要生成原来的裸目录，显式指定目录输出：`python3 scripts/build_style.py path/to/my-style out/Styles/my-style`。验收用最终 ZIP 拖进试玩页，并检查主包生成的 `catalog.json`。
 
 ## 验收与排查
 

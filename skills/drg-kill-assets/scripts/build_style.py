@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 from pack import pack
+from package_extension import package_extension
 from PIL import Image
 
 
@@ -60,6 +61,19 @@ def build(source, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, nargs="?", help="MintCat ZIP (default) or a new style directory")
+    parser.add_argument("--id", dest="style_id", help="Stable lowercase style ID for ZIP output")
+    parser.add_argument("--credits", type=Path, help="Optional source credits for the ZIP")
     args = parser.parse_args()
-    build(args.source, args.output)
+    style_id = args.style_id or args.source.resolve().name
+    output = args.output or args.source.resolve().with_name("CKF-Style-" + style_id + ".zip")
+    if output.suffix.lower() == ".zip":
+        with tempfile.TemporaryDirectory() as scratch:
+            folder = Path(scratch) / "style"
+            build(args.source, folder)
+            package_extension(folder, output, style_id, args.credits)
+    else:
+        if args.style_id or args.credits:
+            parser.error("--id and --credits apply to ZIP output")
+        build(args.source, output)
+    print(output)

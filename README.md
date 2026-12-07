@@ -7,12 +7,12 @@ Client-side kill icons and sounds for Deep Rock Galactic. Choose a style, show r
 ## Install
 
 1. Close the game. Enable **UE4SS** in MintCat and install [Mod Hub](https://mod.io/g/drg/m/mod-hub).
-2. Add one localized MintCat ZIP from `dist/en/` or `dist/zh-CN/` and apply changes. **Base** includes five styles. The standard **Full** build adds [17 extensions](extensions/README.md), including 12 CrossFire styles. The personal Chinese build also includes Azukisan (23 styles total).
+2. Add one localized MintCat ZIP from `dist/en/` or `dist/zh-CN/` and apply changes. **Base** includes five styles. The standard **Full** build adds [17 extensions](extensions/README.md), including 12 CrossFire styles. The Chinese Full build contains 22 styles in total.
 3. In the Space Rig or a mission, press **H → Custom Kill Feed → Style and Audio**. Select **Simulate kill +1** to test the feedback.
 
 Each style saves its own **Enable** checkbox, display settings and audio preferences. The short cue and optional music track can play together. Each has a volume, a 1–20 second limit and a finish-or-interrupt policy. Every style restarts the short cue on each kill by default. Music finishes its current clip. Both tracks default to a 3-second limit, except for Overwatch music (15 seconds). Kills still update the HUD. Music controls appear only for styles with music.
 
-To add a standalone style, merge its `Styles/` folder into `FSD/Saved/SaveGames/Mods/Custom Kill Feed/` while the game is closed. See the [style format and packaging guide](skills/drg-kill-assets/SKILL.md).
+Enable the extension ZIPs alongside Custom Kill Feed 1.0.5 in MintCat, apply, then restart. For manual installation, merge the new ZIP’s `js/Styles/` (or the legacy ZIP’s `Styles/`) into `FSD/Saved/SaveGames/Mods/Custom Kill Feed/Styles/`. See the [style format and packaging guide](skills/drg-kill-assets/SKILL.md).
 
 ## Build
 

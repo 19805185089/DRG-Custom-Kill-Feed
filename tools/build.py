@@ -19,9 +19,9 @@ from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
-release = "Custom-Kill-Feed-MintCat-1.0.4.zip"
-extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.4.zip"
-overlay = "Custom-Kill-Feed-Styles-1.0.4.zip"
+release = "Custom-Kill-Feed-MintCat-1.0.5.zip"
+extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.5.zip"
+overlay = "Custom-Kill-Feed-Styles-1.0.5.zip"
 page_names = {"en": "Kill-Feed-Preview.html", "zh-CN": "连杀验收台.html"}
 
 def write_installer(package, target):
@@ -41,18 +41,28 @@ def unpack_extensions(destination, extra_packages=()):
     for package in [*sorted(extensions.glob("*.zip")), *sorted((extensions / "CF").glob("*.zip")), *extra_packages]:
         with zipfile.ZipFile(package) as archive:
             names = archive.namelist()
-            manifests = [n for n in names if re.fullmatch(r"Styles/[^/]+/style[.]json", n)]
+            base = ""
+            if "js/ckf-extension.json" in names:
+                marker = json.loads(archive.read("js/ckf-extension.json"))
+                style_id = marker.get("styleId", "")
+                if (marker.get("version") != 1 or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", style_id)
+                        or "js/main.js" not in names):
+                    raise ValueError(f"{package.name}: invalid MintCat extension")
+                base = "js/"
+                manifests = [f"js/Styles/{style_id}/style.json"]
+            else:
+                manifests = [n for n in names if re.fullmatch(r"Styles/[^/]+/style[.]json", n)]
             if not manifests or len(names) != len(set(names)):
                 raise ValueError(f"{package.name}: missing style manifest or duplicate entry")
             for manifest in manifests:
-                _, style_id, _ = manifest.split("/")
+                style_id = manifest.split("/")[-2]
                 if style_id in (".", "..") or any(c in style_id for c in '\\:*?"<>|'):
                     raise ValueError(f"{package.name}: invalid style ID {style_id}")
                 folder = destination / style_id
                 folder.mkdir()
                 data = archive.read(manifest)
                 (folder / "style.json").write_bytes(data)
-                prefix = f"Styles/{style_id}/"
+                prefix = f"{base}Styles/{style_id}/"
                 spec = json.loads(data)
                 files = [tier["file"] for tier in spec["tiers"]]
                 if spec.get("weakpoint"): files.append(spec["weakpoint"])

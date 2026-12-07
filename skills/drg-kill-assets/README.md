@@ -13,15 +13,8 @@
 ## 从仓库根目录打包
 
 1. 准备 `style.json`，每档提供同名透明 PNG 或动画 WebP 与 PCM16 WAV。自定义数字时再加 `counter.png`。可直接参考 [大狗叫源目录](../../styles/big-dog/)。
-2. 安装带动画 WebP 支持的 Pillow，在仓库根目录运行以下示例。打包脚本要求输出目录尚未存在。
-
-   ```sh
-   python3 skills/drg-kill-assets/scripts/build_style.py styles/big-dog dist/Styles/big-dog
-   ```
-
-3. 将生成的 `dist/Styles/big-dog` 目录拖入离线连杀验收台。每点一次算一次击杀，测试相邻档位的动画和音效，停满窗口后再点一次应回到一杀。
-4. 关闭游戏，将成品风格目录放进 `FSD/Saved/SaveGames/Mods/Custom Kill Feed/Styles/`，重启后按 **H → Custom Kill Feed → 风格与音量** 选择它。
-
-打包后可运行 `python3 skills/drg-kill-assets/scripts/inspect_tiers.py dist/Styles/big-dog`，检查每档运行帧、末帧可见范围和音效。试听按[成品验收步骤](references/acceptance.md)操作；如果游戏内出现有声无图、H 页缺失或进洞后失效，查[游戏内排查与回归](references/runtime.md)。
+2. 安装 Pillow，运行 `python3 skills/drg-kill-assets/scripts/build_style.py styles/big-dog dist/CKF-Style-big-dog.zip`。省略输出路径时，ZIP 默认写到源目录旁边。
+3. 把生成的 ZIP 拖进离线试玩页试听。退出游戏后，在 MintCat 将它与1.0.5 或更高版本主包一起启用，应用后重启，用 H 页选择风格。
+4. 旧主包可以将 ZIP 中的 `js/Styles/` 手动合并到存档。已有的 `Styles/<ID>/` 包仍可手动安装。
 
 完整 Mod 构建和试玩页入口见 [项目 README](../../README.md)。

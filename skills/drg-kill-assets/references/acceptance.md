@@ -1,6 +1,6 @@
 # 成品验收
 
-从用户将收到的 ZIP 解压到临时目录，确认 `Styles/<ID>/` 下一层就有 `style.json`。独立 `.webpack` 只能试听一档；验收门槛、整套音画和数字时使用完整风格。
+从用户将收到的 ZIP 解压到临时目录，检查 MintCat 包的 `js/main.js`、`js/ckf-extension.json` 和 `js/Styles/<ID>/style.json` 三者齐全、ID 一致；旧式手动包检查 `Styles/<ID>/style.json`。独立 `.webpack` 只能试听一档；验收门槛、整套音画和数字时使用完整风格。
 
 | 检查 | 操作与通过条件 |
 | --- | --- |
