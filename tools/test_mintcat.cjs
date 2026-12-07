@@ -539,6 +539,7 @@ async function hubCheck(){
 }
 async function audioCheck(){
     const data=JSON.parse(currentCatalog),first=data.styles[0],other=data.styles[1];
+    store.set(saveDir+"style-"+first.id+".json",JSON.stringify({playMode:"finish"}));
     for(const tier of first.tiers)tier.soundMs=8000;
     currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
     await start();advance(150);openHub();
@@ -581,9 +582,7 @@ async function layerCheck(){
     const musicVisible=()=>visible(openHub()).some(w=>w.text==="背景音乐连续击杀策略");
     assert(musicVisible());
     hit();const first=command().id;
-    hit();assert.equal(sounds.length,1);assert.equal(command().id,first);
-    select("短提示音连续击杀策略","打断并播放新声音");
-    hit();assert.equal(sounds.length,2);assert.equal(command().id,first);
+    hit();assert.equal(sounds.length,2,"built-in short cue should restart on the next kill");assert.equal(command().id,first);
     select("背景音乐连续击杀策略","打断并播放新声音");
     select("短提示音连续击杀策略","播完当前 · 忽略新声音");
     hit();assert.equal(sounds.length,2);assert.notEqual(command().id,first);

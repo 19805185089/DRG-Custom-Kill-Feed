@@ -1,6 +1,8 @@
+const baseStyleIds = new Set(["00-ds-girl", "big-dog", "fate-gray", "frieren", "rimuru-slime"]);
+
 export function audioDefaults(styleId) {
     if (styleId === "ow-red-skull") return {playMode: "interrupt", musicSeconds: 15};
-    return {playMode: "finish", musicSeconds: 3};
+    return {playMode: baseStyleIds.has(styleId) ? "interrupt" : "finish", musicSeconds: 3};
 }
 
 export function volumeStep(value) {
