@@ -49,15 +49,15 @@ export function displayMode(value) {
     return value === "row" ? "row" : "counter";
 }
 
-// Reconstruct the last six kills from the streak itself. A single stats poll may
-// report several kills, including kills on opposite sides of a tier threshold.
+export const rowLimit=100, rowLifetimeMs=2000;
+
 export function iconLayout(percent, width) {
     const requested=144*scalePercent(percent)/100;
     if(!Number.isFinite(width) || width<=0)return {side:requested,capacity:1};
     const side=Math.min(requested,width);
-    return {side,capacity:Math.max(1,Math.min(6,Math.floor(width/side)))};
+    return {side,capacity:Math.max(1,Math.min(rowLimit,Math.floor(width/side)))};
 }
-export function rowTiers(count, tiers, capacity=6) {
+export function rowTiers(count, tiers, capacity=rowLimit) {
     const items=[];
     let rank=0;
     for(let k=Math.max(1,count-capacity+1);k<=count;k++){

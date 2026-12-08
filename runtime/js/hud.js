@@ -1,5 +1,6 @@
 import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
-import {waveName,transitionWeight,rowTiers,iconLayout} from "./feedback.js";
+import {waveName,transitionWeight,iconLayout,rowLifetimeMs} from "./feedback.js";
+import {tierForCount} from "./streak.js";
 export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     let panel=null,img,label,shown=null,frame=-1,lastCounterTexture=null;
     const textures=new Map(), frameLimit=128;
@@ -71,30 +72,34 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         }
         return tex;
     }
-    function rowImage(pc,i,tier,index){
-        const key=frameKey(tier,index);
-        const slot=rowImages[i];
-        if(slot.key!==key || !usable(slot.tex)){
-            const tex=frameTexture(pc,key);
-            setBrush(slot.img,tex,key);
-            slot.tex=tex;slot.key=key;
-        }
-    }
-    function fillRow(pc,style,n,tailFrame,weakRanks){
-        const items=rowTiers(Math.max(1,n),style.tiers,rowCapacity);
+    function drawRow(state,now,firstDraw=false){
+        const items=state.hits.filter(hit=>now-hit.at<rowLifetimeMs).slice(-rowCapacity);
         for(let i=0;i<items.length;i++){
             if(!rowImages[i]){
                 const cell=widget(panel,"SizeBox"),pic=widget(panel,"Image");
                 game(cell,"SetWidthOverride",144);game(cell,"SetHeightOverride",144);
                 add(cell,pic);add(row,cell);rowImages.push({cell,img:pic});
             }
-            game(rowImages[i].cell,"SetVisibility",3);
-            const weak=style.weakpoint;
-            const item=weak?.ms?.length && weakRanks?.has(n-items.length+1+i)?weak:items[i];
-            rowImage(pc,i,item,i===items.length-1?tailFrame:item.ms.length-1);
+            const slot=rowImages[i],hit=items[i],tier=hit.tier;
+            const index=state.still?tier.ms.length-1:frameIndex(tier.ms,now-hit.at);
+            const key=frameKey(tier,index);
+            if((firstDraw || slot.failedKey!==key) && (slot.key!==key || !usable(slot.tex))){
+                try{
+                    const tex=frameTexture(state.pc,key);
+                    setBrush(slot.img,tex,key);
+                    slot.key=key;slot.tex=tex;slot.failedKey=null;
+                }catch(e){
+                    if(firstDraw)throw e;
+                    slot.failedKey=key;
+                    print("[Custom Kill Feed] HUD row frame failed: "+String(e));
+                }
+            }
+            if(!slot.visible){game(slot.cell,"SetVisibility",3);slot.visible=true;}
         }
-        for(let i=items.length;i<rowImages.length;i++)game(rowImages[i].cell,"SetVisibility",1);
-        return items.length-1;
+        for(let i=items.length;i<rowImages.length;i++){
+            const slot=rowImages[i];
+            if(slot.visible){game(slot.cell,"SetVisibility",1);slot.visible=false;}
+        }
     }
     function texture(pc,path){
         try{
@@ -182,7 +187,6 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     }
     function draw(state,idx){
         const t=state.tier;
-        if(state.horizontal){rowImage(state.pc,state.tail,t,idx);frame=idx;return;}
         const key=frameKey(t,idx);
         const tex=frameTexture(state.pc,key);
         setBrush(img,tex,key);lastCounterTexture=tex;frame=idx;
@@ -237,11 +241,20 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             if(fading){game(under,"SetBrushFromTexture",lastCounterTexture,false);game(under,"SetRenderOpacity",1);}
             game(under,"SetVisibility",fading?3:1);game(img,"SetRenderOpacity",fading?0:1);
             const duration=tier.ms.reduce((a,b)=>a+b,0);
-            const now=Date.now(),timing=options.timing;
+            const now=Date.now(),timing=options.timing,hits=options.hits ?? [];
+            const latest=hits[hits.length-1];
+            const rowIdle=horizontal && options.pinned && (!latest || now-latest.at>=rowLifetimeMs);
             const firstFrame=options.still?tier.ms.length-1:timing?frameIndex(tier.ms,now-timing.start):0;
-            const state={pc:world,tier,n,demo,pinned:!!options.pinned,styleId:style.id,horizontal,
-                tail:horizontal?fillRow(world,style,n,firstFrame,options.weakRanks):0};
-            frame=-1;draw(state,firstFrame);
+            const state={pc:world,tier,n,demo,pinned:!!options.pinned&&!horizontal,styleId:style.id,horizontal};
+            frame=-1;
+            if(horizontal){
+                state.still=!!options.still || rowIdle;
+                state.hits=rowIdle?[{at:now,tier}]:hits.map(hit=>({
+                    at:hit.at,tier:style.weakpoint?.ms?.length && options.weakRanks?.has(hit.rank)
+                        ?style.weakpoint:tierForCount(style.tiers,hit.rank)
+                }));
+                drawRow(state,now,true);
+            }else draw(state,firstFrame);
             game(panel,"SetVisibility",3);
             if(!mount && game(panel,"IsVisible")!==true)throw Error("HUD stayed hidden after SetVisibility");
             let numbersError=null;
@@ -255,8 +268,11 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
                 }
             }
             state.start=timing?timing.start:Date.now();
-            state.until=timing?timing.until:state.start+(horizontal?style.windowMs:Math.max(900,duration));
-            state.checkAt=Date.now()+200;shown=options.still && state.pinned?null:state;
+            state.until=horizontal
+                ?Math.min(timing?.until ?? Infinity,(latest?.at ?? now)+rowLifetimeMs)
+                :timing?.until ?? state.start+Math.max(900,duration);
+            state.checkAt=Date.now()+200;
+            shown=rowIdle || (options.still && options.pinned)?null:state;
             return {start:state.start,until:state.until,numbersError};
         },
         tick(now){
@@ -271,6 +287,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
                     throw Error(demo?"Preview detached from viewport":"Mission HUD detached from viewport");
                 }
             }
+            if(shown.horizontal){drawRow(shown,now);return;}
             if(fading){
                 const w=transitionWeight(elapsed);game(under,"SetRenderOpacity",1-w);game(img,"SetRenderOpacity",w);
                 if(w>=1){fading=false;game(under,"SetVisibility",1);}

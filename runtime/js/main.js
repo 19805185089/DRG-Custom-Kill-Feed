@@ -3,7 +3,7 @@ import {counter,tierForCount} from "./streak.js";
 import {createHUD} from "./hud.js";
 import {createHub} from "./hub.js";
 
-import {audioDefaults,playbackMode,enqueueAudio,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset} from "./feedback.js";
+import {audioDefaults,playbackMode,enqueueAudio,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset,rowLimit,rowLifetimeMs} from "./feedback.js";
 import {weakpointTracker,weakpointTier} from "./weakpoint.js";
 const weakTracker=weakpointTracker(),weakRanks=new Set();
 let weakEnabled=false;
@@ -123,7 +123,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.8",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.9",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -166,9 +166,14 @@ function playTier(tier,diagnostic,force=false,only=null){
     }
 }
 // Coalesce only matching preview types; a volume click must not cancel a pending resize.
-let visualRequest=0,soundRequest=0,lastHit=null,demoCount=0,lastDemoAt=-Infinity;
+let visualRequest=0,soundRequest=0,lastHit=null,demoCount=0,lastDemoAt=-Infinity,demoHits=[];
+function appendRowHits(previous,count,delta,at){
+    const hits=count===delta?[]:previous.filter(hit=>at-hit.at<rowLifetimeMs);
+    for(let rank=Math.max(count-delta+1,count-rowLimit+1);rank<=count;rank++)hits.push({rank,at});
+    return hits.slice(-rowLimit);
+}
 function clearPagePreview(leavingWorld){
-    visualRequest++;soundRequest++;demoCount=0;lastDemoAt=-Infinity;
+    visualRequest++;soundRequest++;demoCount=0;lastDemoAt=-Infinity;demoHits=[];
     pageHUD.reset(leavingWorld);
 }
 function preparePreview(kind,mount){
@@ -180,6 +185,7 @@ function preparePreview(kind,mount){
         const now=Date.now();
         demoCount=now-lastDemoAt>=active.windowMs?1:demoCount+1;
         lastDemoAt=now;
+        demoHits=appendRowHits(demoHits,demoCount,1,now);
     }
     return ()=>{
         if(travel || !active || !enabled)return;
@@ -191,7 +197,7 @@ function preparePreview(kind,mount){
         if((kind==="style" || kind==="visual") && revision===feedbackRevision && live && lastHit.timing && !lastHit.retryAt)
             drawMission(now);
         if(!visual || visual!==visualRequest || !usable(mount.page) || !usable(mount.box))return;
-        try{pageHUD.show(pc,tier,count,active.counter,active,{mount,pinned:true,demo:true,still:kind==="initial"});}
+        try{pageHUD.show(pc,tier,count,active.counter,active,{mount,pinned:true,demo:true,still:kind==="initial",hits:demoHits});}
         catch(e){stage("preview","Mod Hub preview failed: "+String(e));}
     };
 }
@@ -258,14 +264,15 @@ function sample(now){
     if(!hit)return;
     if(weakRanks.size){
         if(hit.count===delta)weakRanks.clear();
-        else for(const rank of weakRanks)if(rank<=hit.count-6)weakRanks.delete(rank);
+        else for(const rank of weakRanks)if(rank<=hit.count-rowLimit)weakRanks.delete(rank);
     }
     if(weak)weakRanks.add(hit.count);
     feedbackRevision++;
     stages.lastKill={style:active.id,time:now,total:raw,delta,count:hit.count,tier:hit.tier.kills};
     if(active.weakpoint && weakEnabled)stages.lastKill.weakpoint=!!weak;
     playTier(weakpointTier(hit.tier,weak && active.weakpoint),"audio");
-    lastHit={owner:identity(pc),count:hit.count,timing:null,retryAt:0,retryUntil:0,attempts:0};
+    const hits=appendRowHits(lastHit?.hits ?? [],hit.count,delta,now);
+    lastHit={owner:identity(pc),count:hit.count,hits,timing:null,retryAt:0,retryUntil:0,attempts:0};
     drawMission(now);
 }
 function visualFailure(hit,error){
@@ -283,7 +290,7 @@ function drawMission(now){
     const tier=weakpointTier(tierForCount(active.tiers,hit.count),weakRanks.has(hit.count) && active.weakpoint);
     const firstDisplay=stages.hud!=="Mission feedback submitted";
     try{
-        hit.timing=hud.show(pc,tier,hit.count,active.counter,active,{timing:hit.timing,weakRanks});
+        hit.timing=hud.show(pc,tier,hit.count,active.counter,active,{timing:hit.timing,weakRanks,hits:hit.hits});
         hit.attempts=0;
         if(hit.timing.numbersError)stage("numbers","Using text counter: "+hit.timing.numbersError);
         else if(stages.numbers)stages.numbers="Ready";

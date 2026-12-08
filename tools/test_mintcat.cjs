@@ -87,6 +87,9 @@ function assetPath(virtual){
 }
 const methods={
     SetPadding:(slot,padding)=>{slot.padding=padding;},
+    SetValue:(slider,value)=>{slider.value=value;},
+    SetStepSize:(slider,value)=>{slider.step=value;},
+    SetAlignment:(slot,alignment)=>{slot.alignment=alignment;},
     SetAnchors:(slot,anchors)=>{slot.anchorY=anchors.Minimum.Y;},
     AddOption:(o,label)=>(o.options??=[]).push(label),
     SetSelectedOption:(o,label)=>{assert(o.options.includes(label));o.selected=label;},
@@ -227,10 +230,22 @@ function select(title,label,runTimers=true){
 }
 function selectFromPage(page,title,label,runTimers=true){
     const group=visible(page).find(w=>w.name==="VerticalBox" && w.children[0]?.text===title);
-    const combo=group && visible(group.children[1]).find(w=>w.name==="ComboBoxString");
-    assert(combo?.options.includes(label),"missing dropdown option "+title+" / "+label);
-    combo.selected=label;
-    bindings.get(combo.GetAddress())(combo,[label,2]);
+    assert(group,"missing setting "+title);
+    const controls=visible(group.children[1]);
+    const combo=controls.find(w=>w.name==="ComboBoxString");
+    if(combo){
+        assert(combo.options.includes(label),"missing dropdown option "+title+" / "+label);
+        combo.selected=label;
+        bindings.get(combo.GetAddress())(combo,[label,2]);
+    }else{
+        const slider=controls.find(w=>w.name==="Slider");
+        assert(slider,"missing native slider for "+title);
+        const amount=parseInt(label.match(/-?\d+/)?.[0] ?? "0",10);
+        const fraction=title==="图标大小"?(amount-50)/200
+            :title==="图标垂直位置"?((label==="默认位置"?10:label.startsWith("上移")?-amount:amount)+30)/50
+            :amount/100;
+        bindings.get(slider.GetAddress())(slider,[fraction]);
+    }
     if(runTimers)flush();
 }
 function visible(w,opacity=1,result=[]){
@@ -276,7 +291,7 @@ function verifyKill(kills,theme,number,volume,layout,transientFailure,textCounte
     assert.equal(sounds.length,before+(volume?1:0),"a HUD retry replayed the WAV");
     verifyVisible(theme,number,layout,textCounter);
 }
-function verifyVisible(theme,number,layout,textCounter=false,nodes=rendered(),capacity=6){
+function verifyVisible(theme,number,layout,textCounter=false,nodes=rendered(),capacity=100){
     const tier=theme.tiers.filter(t=>t.kills<=number).at(-1);
     const files=portraitFiles(nodes);
     const portraits=files.filter(f=>f.startsWith("media/"));
@@ -294,7 +309,7 @@ function verifyVisible(theme,number,layout,textCounter=false,nodes=rendered(),ca
         }else assert.deepEqual(glyphs,Array.from("×"+number,c=>theme.counter+"/"+(c==="×"?"10":c.padStart(2,"0"))+".png"));
     }else{
         assert.equal(glyphs.length,0,"counter leaked into row display");
-        assert.equal(portraits.length,Math.min(number,capacity));
+        assert(portraits.length<=Math.min(number,capacity),"row drew more icons than the live streak can contain");
     }
 }
 function previewNodes(page){
@@ -317,8 +332,9 @@ function checkEmbeddedPreview(gray){
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
     assert.deepEqual(groups.map(g=>g.children[0].text),["风格",...(catalog[0].weakpoint?["弱点击杀效果"]:[]),"击杀条展示","累加计数","图标大小","图标垂直位置","短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
     for(const group of groups){
-        assert.equal(group.children[1].children[0].name,"ComboBoxString");
-        assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its dropdown");
+        const slider=["图标大小","图标垂直位置","短提示音音量"].includes(group.children[0].text);
+        assert(visible(group.children[1]).some(w=>w.name===(slider?"Slider":"ComboBoxString")));
+        assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its control");
         assert(group.slot.padding.Bottom>group.children[0].slot.padding.Bottom,"leave more space between settings");
     }
     const numbersGroup=groups.find(g=>g.children[0].text==="累加计数");
@@ -660,6 +676,18 @@ async function layerCheck(){
     const hit=()=>{local().stats.props.TotalKills++;advance(150);};
     const musicVisible=()=>visible(openHub()).some(w=>w.text==="背景音乐连续击杀策略");
     assert(musicVisible());
+    const settings=openHub(),musicSlider=visible(settings).filter(w=>w.name==="Slider").at(-1);
+    assert.equal(musicSlider.step,0.1);
+    const drag=fraction=>bindings.get(musicSlider.GetAddress())(musicSlider,[fraction]);
+    drag(0.61);flush();
+    drag(0.82);flush();
+    assert.equal(store.get(saveDir+"music-control/command.json"),undefined,"dragging replayed music on an intermediate step");
+    assert.equal(setting("runtime").version,"1.0.9");
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicVolume,80);
+    advance(225);
+    assert.equal(command().volume,80,"settled drag did not preview its final volume");
+    assert.equal(musicSlider.value,0.8);
+    advance(9100);
     hit();const first=command().id;
     hit();assert.equal(sounds.length,2,"built-in short cue should restart on the next kill");assert.equal(command().id,first);
     select("背景音乐连续击杀策略","打断并播放新声音");
@@ -737,5 +765,64 @@ async function weakpointCheck(){
     select("弱点击杀效果","关闭");assert(!bindings.has(pawn.GetAddress()));
     console.log("Weakpoint: opt-in, icon-only inheritance, row history, mixed kills and unbind passed.");
 }
-const test=scenario==="--queue-check"?queueCheck:scenario==="--queue-dedup-check"?()=>queueCheck(true):scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:scenario==="--menu-compat-check"?menuCompatCheck:run;
+async function rowCheck(){
+    const data=JSON.parse(currentCatalog);
+    const theme=data.styles.find(s=>s.windowMs>1000 && s.tiers[0].ms.length>2 && s.tiers[1]?.kills>2);
+    assert(theme,"need a multi-frame first tier covering two kills");
+    const tier=theme.tiers[0];
+    tier.ms=tier.ms.map(()=>250);
+    currentCatalog=JSON.stringify(data);
+    store.set(saveDir+"selected.json",JSON.stringify(theme.id));
+    store.set(saveDir+"style-"+theme.id+".json",JSON.stringify({layout:"row"}));
+    catalogReady=controllerReady=true;
+    await start();advance(150);
+
+    const frames=nodes=>portraitFiles(nodes).filter(file=>file.startsWith("media/"));
+    const hit=()=>{local().stats.props.TotalKills++;advance(150);};
+    hit();advance(275);
+    const earlier=frames(rendered())[0];
+    assert.equal(earlier,tier.folder+"/001.png");
+    hit();
+    assert.deepEqual(frames(rendered()),[earlier,tier.folder+"/000.png"],
+        "adding a kill jumped the earlier icon to its last frame");
+    advance(1600);
+    assert.equal(frames(rendered()).length,1,"the first icon stayed past its own window");
+    advance(425);
+    assert.deepEqual(frames(rendered()),[],"the last icon stayed past its own window");
+
+    const page=openHub(),tally=local().stats.props.TotalKills;
+    click("模拟击杀");advance(300);click("模拟击杀");
+    assert.equal(frames(previewNodes(page)).length,2);
+    advance(1700);
+    assert.equal(frames(previewNodes(page)).length,1,"the embedded preview reset the first icon's timer");
+    advance(350);
+    assert.deepEqual(frames(visible(page)),[]);
+    assert.equal(local().stats.props.TotalKills,tally);
+
+    advance(theme.windowMs);
+    select("图标大小","50%");
+    local().stats.props.TotalKills+=11;advance(150);
+    assert.equal(frames(rendered()).length,11,"the old ten-icon cap still applies");
+    const group=rendered().find(w=>w.name==="HorizontalBox" && w.slot?.anchorY!==undefined);
+    assert.equal(group.slot.alignment.X,0.5,"flat row must be centered");
+    assert.equal(group.slot.alignment.Y,0.5);
+    select("图标大小","150%");
+    assert.equal(frames(rendered()).length,8,"flat row should respect available width");
+    advance(2000);
+    assert.equal(frames(rendered()).length,0);
+    hit();
+    const expected=theme.tiers.filter(item=>item.kills<=12).at(-1);
+    assert.notEqual(expected.folder,tier.folder,"need a distinct tier reachable by 12 kills");
+    assert(frames(rendered())[0].startsWith(expected.folder+"/"),"visual expiry reset the streak");
+
+    advance(theme.windowMs);
+    viewportWidth=7680;
+    select("图标大小","50%");
+    local().stats.props.TotalKills+=120;advance(150);
+    assert.equal(frames(rendered()).length,100,"a viewport that can fit 106 icons must still honor the 100-icon cap");
+    advance(2000);
+    assert.equal(frames(rendered()).length,0,"batched icons must also expire after two seconds");
+    console.log("Centered row: 100-icon cap, width fit, independent animation, two-second expiry and separate streak timer passed.");
+}
+const test=scenario==="--queue-check"?queueCheck:scenario==="--queue-dedup-check"?()=>queueCheck(true):scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:scenario==="--menu-compat-check"?menuCompatCheck:scenario==="--row-check"?rowCheck:run;
 test().catch(e=>{console.error(e);process.exitCode=1;});
