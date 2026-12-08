@@ -147,7 +147,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         return "Submitted: "+path;
     }
     function build(pc,mount){
-        const view=userWidget(adapter("CSPage"),mount?mount.page:pc,usable(pc)?pc:null);
+        const view=userWidget(adapter("CSOverlay"),mount?mount.page:pc,usable(pc)?pc:null);
         const canvas=widget(view,"CanvasPanel");
         __umgSetUserWidgetRoot(view,canvas);
         const box=widget(view,"VerticalBox");

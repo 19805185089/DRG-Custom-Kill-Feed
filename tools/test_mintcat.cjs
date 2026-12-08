@@ -1,8 +1,11 @@
-// node --experimental-vm-modules tools/test_mintcat.cjs <deployed-js> <prepared-dir> [--timer-check|--hub-check]
+// node --experimental-vm-modules tools/test_mintcat.cjs <deployed-js> <prepared-dir> [--timer-check|--hub-check|--menu-compat-check]
 // Run the release modules; only the UE4SSL/engine boundary is simulated.
 const vm=require("vm"),fs=require("fs"),path=require("path"),assert=require("assert").strict;
 const [dir,saved,scenario]=process.argv.slice(2);
 if(!dir||!saved)throw Error("Pass the installed js folder and prepared catalog directory");
+const menuMode=scenario==="--menu-compat-check"?(process.env.CKF_MENU||"none"):"original";
+const originalAvailable=menuMode==="original"||menuMode==="combined";
+const unifiedAvailable=menuMode==="unified"||menuMode==="combined";
 
 const saveDir="/game/FSD/Saved/SaveGames/Mods/Custom Kill Feed/";
 const catalogText=fs.readFileSync(path.join(saved,"catalog.json"),"utf8");
@@ -42,6 +45,9 @@ function createHost(){
     return actor;
 }
 const rigHost=createHost(),caveHost=createHost();
+const unifiedClass=obj("MOD_UnifiedUI_C");
+const createUnifiedHost=()=>({...obj("MOD_UnifiedUI_C",{Menu:obj("Unified UI menu"),TrackedMods:[],refreshes:0}),GetClass:()=>unifiedClass});
+const rigUnified=createUnifiedHost(),caveUnified=createUnifiedHost();
 let host=rigHost,ui=host.props.Widget_ModHub,hubContent=ui.content;
 function selectHost(){
     host=inCave?caveHost:rigHost;ui=host.props.Widget_ModHub;hubContent=ui.content;
@@ -88,11 +94,19 @@ const methods={
     GetActorOfClass:(_o,world,cls)=>{
         const caveWorld=world===caveHost || world===cave.controller || (world===viewport && inCave);
         if(cls.GetName()==="Mod_ModHub_C")return caveWorld?caveHost:rigHost;
+        if(cls.GetName()==="MOD_UnifiedUI_C")return caveWorld?caveUnified:rigUnified;
+        assert.notEqual(menuMode,"none","CKF tried to access a menu actor without a menu");
         return cls.GetName()===(caveWorld?"InitCave_C":"InitSpacerig_C")?(caveWorld?caveActor:rigActor):null;
     },
     GetLocalPlayerCharacter:()=>pawn,GetPlayerState:()=>local().controller.props.PlayerState,
     GetPlayerController:()=>local().controller,IsLocalPlayerController:o=>controllerReady && o===local().controller,
-    RegisterMod:(o,mod)=>{o.props.RegisteredMods.push(mod);registered++;},
+    RegisterMod:(o,mod)=>{
+        if(o.GetName()==="MOD_UnifiedUI_C"){
+            assert(mod.props.StylePages?.[0],"UUI received its first registration before pages were assigned");
+            if(!o.props.TrackedMods.includes(mod))o.props.TrackedMods.push(mod);
+        }else{o.props.RegisteredMods.push(mod);registered++;}
+    },
+    RefreshPages:o=>{if(o.GetName()==="MOD_UnifiedUI_C")o.props.refreshes++;},
     AddModToUI:(o,mod)=>o.props.MenuItemList.props.MenuItems.push(obj("row",{UserMod:mod})),
     AddToViewport:o=>{
         if(failNextPortrait==="attach"){
@@ -132,7 +146,11 @@ const methods={
 };
 const lookupAPI=process.env.CS_LOOKUP||"FindAllOf";
 function lookup(name){
-    const results=name==="GameEngine"?[engine]:name==="Mod_ModHub_C"?(inCave?[rigHost,caveHost]:[rigHost]):[];
+    if(name==="Mod_ModHub_C" && !originalAvailable || name==="MOD_UnifiedUI_C" && !unifiedAvailable)
+        throw Error("Unknown class: "+name);
+    const results=name==="GameEngine"?[engine]:
+        name==="Mod_ModHub_C" && originalAvailable?(inCave?[rigHost,caveHost]:[rigHost]):
+        name==="MOD_UnifiedUI_C" && unifiedAvailable?(inCave?[rigUnified,caveUnified]:[rigUnified]):[];
     return lookupAPI==="FindFirstOf"?results[0]||null:results;
 }
 const context=vm.createContext({
@@ -145,7 +163,8 @@ const context=vm.createContext({
     RegisterLoadMapPreHook:fn=>{onPre=fn;return 1;},RegisterLoadMapPostHook:fn=>{onPost=fn;return 2;},
     [lookupAPI]:lookup,
     GetProperty:(o,k)=>o.props[k],SetProperty:(o,k,v)=>{o.props[k]=v;return true;},
-    StaticFindObject:p=>obj(p.split(".").pop()),__umgCreateUserWidget:(_t,world,pc)=>obj("page",{world,owner:pc,generation:worldGeneration}),
+    StaticFindObject:p=>menuMode==="none" && (p.startsWith("/Game/_ModHub/") || p.includes("/CSPage."))?null:obj(p.split(".").pop()),
+    __umgCreateUserWidget:(type,world,pc)=>obj("page",{type:type.GetName(),world,owner:pc,generation:worldGeneration}),
     __umgConstructWidget:(_o,n)=>obj(n),
     __umgSetUserWidgetRoot:(o,root)=>{o.children=[root];},
     __umgDispatchSync:(o,m,...args)=>(methods[m]||(()=>true))(o,...args),
@@ -204,6 +223,9 @@ function click(caption,runTimers=true){
 function select(title,label,runTimers=true){
     const page=(inCave?caveActor:rigActor).props.StylePages[0];
     if(!ui.onScreen || !hubContent.children.includes(page))openHub();
+    selectFromPage(page,title,label,runTimers);
+}
+function selectFromPage(page,title,label,runTimers=true){
     const group=visible(page).find(w=>w.name==="VerticalBox" && w.children[0]?.text===title);
     const combo=group && visible(group.children[1]).find(w=>w.name==="ComboBoxString");
     assert(combo?.options.includes(label),"missing dropdown option "+title+" / "+label);
@@ -537,6 +559,59 @@ async function hubCheck(){
     assert.equal(host,caveHost);assert(rigHost.IsValid());
     console.log("Independent H check: mission kill reached the viewport and the new cave menu registered a working preview while the old rig host remained available.");
 }
+async function menuCompatCheck(){
+    const theme=catalog[0];
+    store.set(saveDir+"style-"+theme.id+".json",JSON.stringify({volume:60}));
+    catalogReady=controllerReady=true;
+    await start();advance(150);
+    if(menuMode==="none"){
+        assert.match(setting("runtime").stages.hub,/No compatible settings menu/);
+        assert.equal(rigActor.props.StylePages,undefined);
+    }else{
+        const rigPage=rigActor.props.StylePages?.[0];
+        assert.equal(rigPage?.props.type,"CSPage_C");
+        if(unifiedAvailable){
+            assert.deepEqual(rigUnified.props.TrackedMods,[rigActor]);
+            assert.equal(rigUnified.props.refreshes,1);
+        }
+        if(originalAvailable)assert.equal(openHub(),rigPage);
+    }
+
+    leaveWorld();inCave=true;arrived();advance(150);
+    verifyKill(1,theme,1,60,"counter");
+    assert.equal(panels.at(-1).props.type,"CSOverlay_C");
+    expectMenu();
+    advance(2700);
+    expectMenu();
+    if(menuMode!=="none"){
+        const page=caveActor.props.StylePages[0];
+        if(!originalAvailable)attach(unifiedAvailable?caveUnified.props.Menu:obj("compatibility menu"),page);
+        selectFromPage(page,"短提示音音量","70%");
+        assert.equal(setting("style-"+theme.id).volume,70);
+        local().stats.props.TotalKills++;
+        advance(150);
+        assert.match(sounds.at(-1),/sound-70[.]wav$/);
+    }
+    assert.equal(nestedTimers,0);
+    console.log("Menu compatibility:",menuMode,"mission visuals/audio and existing settings passed.");
+
+    function expectMenu(){
+        if(menuMode==="none"){
+            assert.equal(caveActor.props.StylePages,undefined);
+            assert.equal(registered,0);
+            return;
+        }
+        const page=caveActor.props.StylePages?.[0];
+        assert.equal(page?.props.type,"CSPage_C");
+        assert.notEqual(page,rigActor.props.StylePages?.[0]);
+        assert.equal(page.props.world,originalAvailable?caveHost:viewport);
+        if(unifiedAvailable){
+            assert.deepEqual(caveUnified.props.TrackedMods,[caveActor]);
+            assert.equal(caveUnified.props.refreshes,1);
+        }
+        if(originalAvailable)assert.equal(openHub(),page);
+    }
+}
 async function audioCheck(){
     const data=JSON.parse(currentCatalog),first=data.styles[0],other=data.styles[1];
     other.id="user-added-audio-style";
@@ -662,5 +737,5 @@ async function weakpointCheck(){
     select("弱点击杀效果","关闭");assert(!bindings.has(pawn.GetAddress()));
     console.log("Weakpoint: opt-in, icon-only inheritance, row history, mixed kills and unbind passed.");
 }
-const test=scenario==="--queue-check"?queueCheck:scenario==="--queue-dedup-check"?()=>queueCheck(true):scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:run;
+const test=scenario==="--queue-check"?queueCheck:scenario==="--queue-dedup-check"?()=>queueCheck(true):scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:scenario==="--menu-compat-check"?menuCompatCheck:run;
 test().catch(e=>{console.error(e);process.exitCode=1;});

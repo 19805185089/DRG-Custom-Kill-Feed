@@ -2,7 +2,7 @@ import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
 import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,verticalOffsetStep} from "./feedback.js";
 export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
-    let hostId="",menuId="",mod=null,page=null,bindings=[],generation=0,column=null;
+    let hostId="",menuId="",unifiedMenuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
     // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
     const pending=new Map();
@@ -21,7 +21,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
     }
     function reset(leavingWorld=false){
         releaseContents(leavingWorld);
-        hostId=menuId="";mod=page=column=null;
+        hostId=menuId=unifiedMenuId="";mod=page=column=null;
     }
     function makePage(host,pc){
         page=userWidget(adapter("CSPage"),host,usable(pc)?pc:null);
@@ -162,16 +162,24 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         }
         syncAudio();
     }
-    function currentHost(pc,lib){
-        const candidate=instance("Mod_ModHub_C");
-        if(!usable(candidate))return null;
-        // Only use the enumerated actor to resolve the class. The old rig actor can
-        // remain a valid UObject while a different Mod Hub owns the cave menu.
-        const engine=instance("GameEngine");
-        const viewport=usable(engine)?field(engine,"GameViewport"):null;
-        const world=usable(viewport)?viewport:pc;
-        if(!usable(world))return null;
-        return game(lib,"GetActorOfClass",world,candidate.GetClass());
+    function currentHost(name,world,lib){
+        try{
+            const candidate=instance(name);
+            // The enumerated actor only supplies the class. Travel can leave the old actor valid.
+            return usable(candidate)?game(lib,"GetActorOfClass",world,candidate.GetClass()):null;
+        }catch(_){return null;}
+    }
+    function refreshUnifiedUI(host,pageAssigned){
+        if(!usable(host))return;
+        try{
+            const menu=field(host,"Menu");
+            if(!usable(menu))return;
+            const stamp=identity(host)+"/"+identity(menu);
+            if(stamp===unifiedMenuId && pageAssigned)return;
+            game(host,"RegisterMod",mod);
+            game(host,"RefreshPages");
+            unifiedMenuId=stamp;
+        }catch(e){print("[Custom Kill Feed] Unified UI refresh: "+String(e));}
     }
     return {reset,flush,rebuild(){
         if(!usable(page)||!usable(column))return;
@@ -179,37 +187,49 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         game(column,"ClearChildren");fill();
     },ensure(pc){
         const lib=StaticFindObject("/Script/Engine.Default__GameplayStatics");
-        const host=currentHost(pc,lib);if(!usable(host))return "Waiting for Mod Hub in current map";
-        const key=identity(host);
+        const engine=instance("GameEngine");
+        const viewport=usable(engine)?field(engine,"GameViewport"):null;
+        const world=usable(viewport)?viewport:pc;
+        if(!usable(world))return "Waiting for current world";
+        const host=currentHost("Mod_ModHub_C",world,lib);
+        const unified=currentHost("MOD_UnifiedUI_C",world,lib);
+        if(!usable(host) && !usable(unified) && !usable(StaticFindObject("/Game/_ModHub/IHubMod.IHubMod_C")))
+            return "No compatible settings menu detected";
+        const owner=usable(host)?host:world;
+        const key=identity(owner);
         if(hostId && hostId!==key)reset();
         hostId=key;
-        const ui=field(host,"Widget_ModHub");
-        if(!usable(ui))return "Waiting for current Mod Hub menu";
-        const list=field(ui,"MenuItemList");
         if(!usable(mod)){
-            // MintCat creates exactly one of our two level actors. Resolve the full
-            // class path because other mods also name their entry InitCave.
+            // MintCat creates the level actor. Use full paths rather than another mod's InitCave.
             for(const name of ["InitSpacerig","InitCave"]){
                 const cls=StaticFindObject("/Game/CrystalStreak/"+name+"."+name+"_C");
                 if(usable(cls)){
-                    const actor=game(lib,"GetActorOfClass",host,cls);
+                    const actor=game(lib,"GetActorOfClass",owner,cls);
                     if(usable(actor)){mod=actor;break;}
                 }
             }
             if(!usable(mod))return "Waiting for MintCat level actor";
         }
         if(!usable(page)){
-            try{makePage(host,pc);}catch(e){resetPage();throw e;}
+            try{makePage(owner,pc);}catch(e){resetPage();throw e;}
         }
+        const pages=field(mod,"StylePages")||[];
+        const pageAssigned=usable(pages[0]) && identity(pages[0])===identity(page);
+        if(!pageAssigned && SetProperty(mod,"StylePages",[page])===false)throw Error("StylePages assignment failed");
+
+        // GetModPages can now return the page even when the original Mod Hub is absent.
+        // UUI can discover the actor before the JS page exists, so refresh its live menu once.
+        refreshUnifiedUI(unified,pageAssigned);
+        if(!usable(host))return "Settings page exposed through IHubMod";
+        const ui=field(host,"Widget_ModHub");
+        if(!usable(ui))return "Waiting for current Mod Hub menu";
+        const list=field(ui,"MenuItemList");
         const hasMod=()=> (field(host,"RegisteredMods")||[]).some(o=>usable(o)&&identity(o)===identity(mod));
         const hasRow=()=> (field(list,"MenuItems")||[]).some(item=>{
             const target=field(item,"UserMod");return usable(target)&&identity(target)===identity(mod);
         });
-        const pages=field(mod,"StylePages")||[];
-        const pageAssigned=usable(pages[0]) && identity(pages[0])===identity(page);
         const menu=usable(list)?identity(ui)+"/"+identity(list):null,registered=hasMod();
         if(menu===menuId && pageAssigned && registered && hasRow())return "Ready";
-        if(!pageAssigned && SetProperty(mod,"StylePages",[page])===false)throw Error("StylePages assignment failed");
         if(!registered)game(host,"RegisterMod",mod);
         if(!hasMod())throw Error("Mod Hub has not registered Custom Kill Feed");
         if(!menu){menuId="";return "Waiting for current Mod Hub menu list";}

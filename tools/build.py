@@ -19,9 +19,9 @@ from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
-release = "Custom-Kill-Feed-MintCat-1.0.7.zip"
-extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.7.zip"
-overlay = "Custom-Kill-Feed-Styles-1.0.7.zip"
+release = "Custom-Kill-Feed-MintCat-1.0.8.zip"
+extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.8.zip"
+overlay = "Custom-Kill-Feed-Styles-1.0.8.zip"
 page_names = {"en": "Kill-Feed-Preview.html", "zh-CN": "连杀验收台.html"}
 
 def write_installer(package, target):

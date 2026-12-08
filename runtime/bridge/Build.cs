@@ -1,3 +1,5 @@
+#nullable enable
+
 using UAssetAPI;
 using UAssetAPI.UnrealTypes;
 using System.Text.Json.Nodes;
@@ -7,6 +9,12 @@ using System.Text;
 // Input files are serialized Mod Hub interface skeletons. Keep interface function layouts,
 // generate new package identities, text resources, class names and page storage for this mod.
 // Usage: dotnet run --project runtime/bridge -- SOURCE STAGE [en|zh-CN]
+// Apply the same compatibility change to cooked CKF assets from an existing PAK:
+// dotnet run --project runtime/bridge -- --compat COOKED_ASSETS STAGE
+if (args.Length == 3 && args[0] == "--compat") {
+    MenuAssetCompatibility.Build(args[1], Path.Combine(args[2], "FSD", "Content", "CrystalStreak"));
+    return;
+}
 var language = args.Length > 2 ? args[2] : "zh-CN";
 var pageTitle = language switch {
     "en" => "Style and Audio",
@@ -18,7 +26,7 @@ var replacements = new Dictionary<string,string> {
     ["/Game/ModHub/Pages/ChatTranslatorPage"]="/Game/CrystalStreak/CSPage",
     ["ChatTranslatorHub"]="CSMod", ["ChatTranslatorPage"]="CSPage", ["TranslatorPages"]="StylePages",
     ["Chat Translator · 聊天翻译"]="Custom Kill Feed", ["Local Chat Translator"]="Custom Kill Feed",
-    ["0.2.3"]="1.0.7", ["Settings"]=pageTitle
+    ["0.2.3"]="1.0.8", ["Settings"]=pageTitle
 };
 var dir=Path.Combine(args[1],"FSD","Content","CrystalStreak");
 Directory.CreateDirectory(dir);
@@ -43,3 +51,5 @@ foreach(var (source,name) in new[]{("ChatTranslatorHub","InitSpacerig"),("ChatTr
         throw new Exception("Cooked asset failed round trip: "+file);
     Console.WriteLine(file);
 }
+
+MenuAssetCompatibility.Build(dir, dir);

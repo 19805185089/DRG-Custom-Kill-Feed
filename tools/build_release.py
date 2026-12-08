@@ -1,4 +1,5 @@
 """Build the English Base and Simplified Chinese Full MintCat ZIPs locally."""
+import argparse
 import hashlib
 import json
 import tempfile
@@ -35,6 +36,14 @@ def installer(js, lang, filename, scratch, expected_styles, credits=""):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extra-extension", type=Path, action="append", default=[],
+                        help="Add a local style ZIP to the Chinese Full installer. Repeat for more ZIPs.")
+    args = parser.parse_args()
+    for package in args.extra_extension:
+        if not package.is_file():
+            parser.error(f"Extension ZIP not found: {package}")
+
     with tempfile.TemporaryDirectory(dir=build.dist) as scratch:
         tmp = Path(scratch)
         print("Preparing runtime and built-in styles...", flush=True)
@@ -44,7 +53,7 @@ def main():
 
         print("Preparing repository extensions...", flush=True)
         extensions = tmp / "extensions"
-        credits = build.unpack_extensions(extensions)
+        credits = build.unpack_extensions(extensions, args.extra_extension)
         build.compact_styles(extensions, js, encoded)
         full_ids = base_ids.union(p.name for p in extensions.iterdir())
         chinese = installer(js, "zh-CN", build.extended_release, tmp, full_ids, credits)
