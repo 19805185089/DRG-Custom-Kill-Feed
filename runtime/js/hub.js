@@ -1,6 +1,6 @@
 import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
-import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,verticalOffsetStep} from "./feedback.js";
+import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset} from "./feedback.js";
 export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",unifiedMenuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
@@ -8,15 +8,9 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
     const pending=new Map();
     function flush(){
         if(!pending.size)return;
-        const now=Date.now();
-        for(const [key,job] of Array.from(pending)){
-            if(job.readyAt>now || pending.get(key)!==job)continue;
-            pending.delete(key);
-            job.run();
-        }
-    }
-    function schedule(key,run,delay=0){
-        pending.set(key,{run,readyAt:Date.now()+delay});
+        const jobs=Array.from(pending.values());
+        pending.clear();
+        for(const run of jobs)run();
     }
     function releaseContents(leavingWorld){
         generation++;
@@ -57,26 +51,22 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         slotPadding(add(column,box),12,8,12,4);
         const mount={page,box};
         const initial=preparePreview("initial",mount);
-        schedule(box,()=>{
+        pending.set(box,()=>{
             if(gen!==generation)return;
             try{budget(2000,initial);}catch(e){print("[Custom Kill Feed] preview",String(e));}
         });
-        function bind(control,event,title,commit,previewKind,refresh,previewDelay=0){
-            const delayedPreview=Symbol();
+        function bind(control,event,title,commit,previewKind,refresh){
             const handle=BindDelegateCallback(control,event,(_owner,params)=>{
                 if(gen!==generation)return;
                 try{
                     // Save immediately so a map change cannot discard a selection.
                     if(commit && commit(params)===false)return;
                     const preview=preparePreview(previewKind,mount);
-                    schedule(control,()=>{
+                    pending.set(control,()=>{
                         if(gen!==generation)return;
                         if(refresh)budget(2000,refresh);
-                        if(!previewDelay)budget(2000,preview);
+                        budget(2000,preview);
                     });
-                    if(previewDelay)schedule(delayedPreview,()=>{
-                        if(gen===generation)budget(2000,preview);
-                    },previewDelay);
                 }catch(e){print("[Custom Kill Feed] "+title,String(e));}
             });
             if(!(handle>=0))throw Error("Could not bind "+title);
@@ -120,7 +110,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
             return group;
         }
 
-        function slider(title,min,max,step,value,change,kind,format=n=>n+"%"){
+        function slider(title,min,max,value,change,format=n=>n+"%"){
             const line=widget(page,"HorizontalBox"),bar=widget(page,"Slider");
             const valueBox=widget(page,"SizeBox"),readout=widget(page,"TextBlock");
             game(valueBox,"SetWidthOverride",110);
@@ -133,7 +123,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
             game(caption,"SetVerticalAlignment",2);
             slotPadding(caption,12,0,0,0);
             const group=settingField(title,line);
-            const steps=(max-min)/step;
+            const steps=max-min;
             game(bar,"SetStepSize",1/steps);
             try{SetProperty(bar,"MouseUsesStep",true);}catch(_){/* The handler still rounds to the supported steps. */}
             const sync=()=>{
@@ -145,10 +135,10 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
                 const fraction=params?.[0];
                 if(!Number.isFinite(fraction))return false;
                 const index=Math.max(0,Math.min(steps,Math.round(fraction*steps)));
-                const next=min+index*step;
+                const next=min+index;
                 if(next===value())return false;
                 change(next);
-            },kind,sync,kind==="visual"?0:200);
+            },"visual",sync);
             return group;
         }
 
@@ -176,10 +166,11 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         dropdown(tr("layout"),[["row",tr("row")],["counter",tr("counter")]],getLayout,changeLayout,"visual",syncNumbers);
         const numbersLine=dropdown(tr("showCount"),[[true,tr("show")],[false,tr("hide")]],getNumbers,changeNumbers,"visual");
         syncNumbers();
-        slider(tr("scale"),50,250,25,getScale,changeScale,"visual");
-        slider(tr("offset"),minVerticalOffset,maxVerticalOffset,verticalOffsetStep,getOffsetY,changeOffsetY,"visual",
+        slider(tr("scale"),50,250,getScale,changeScale);
+        slider(tr("offset"),minVerticalOffset,maxVerticalOffset,getOffsetY,changeOffsetY,
             value=>verticalOffsetLabel(value,defaultVerticalOffset));
-        slider(tr("volume"),0,100,10,getVolume,changeVolume,"cueVolume");
+        const levels=Array.from({length:11},(_,i)=>[i*10,i*10+"%"]);
+        dropdown(tr("volume"),levels,getVolume,changeVolume,"cueVolume");
         const seconds=Array.from({length:20},(_,i)=>[i+1,tr("secondsValue",i+1)]);
         const policies=[["finish",tr("finishClip")],["interrupt",tr("interruptClip")],["queue",tr("queueClip")]];
         dropdown(tr("maxSeconds"),seconds,getLimit,changeLimit,"visual");
@@ -190,7 +181,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         let musicDedup;
         const hasMusic=s=>s && (s.weakpoint?.musicMs>0 || s.tiers.some(t=>t.musicMs>0));
         if(styles.some(hasMusic)){
-            musicRows.push(slider(tr("musicVolume"),0,100,10,getMusicVolume,changeMusicVolume,"musicVolume"));
+            musicRows.push(dropdown(tr("musicVolume"),levels,getMusicVolume,changeMusicVolume,"musicVolume"));
             musicRows.push(dropdown(tr("musicLimit"),seconds,getMusicLimit,changeMusicLimit,"visual"));
             musicRows.push(dropdown(tr("musicMode"),policies,getMusicMode,changeMusicMode,"visual",syncAudio));
             musicDedup=dropdown(tr("musicDeduplicate"),deduplicate,getMusicDeduplicate,changeMusicDeduplicate,"visual");

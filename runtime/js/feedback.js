@@ -28,13 +28,12 @@ export function volumeStep(value) {
 }
 export function scalePercent(value) {
     return typeof value==="number" && Number.isFinite(value)
-        ? Math.max(50,Math.min(250,25*Math.round(value/25))) : 150;
+        ? Math.max(50,Math.min(250,Math.round(value))) : 150;
 }
-export const defaultVerticalOffset=10, minVerticalOffset=-30, maxVerticalOffset=20, verticalOffsetStep=5;
+export const defaultVerticalOffset=10, minVerticalOffset=-30, maxVerticalOffset=20, verticalOffsetStep=1;
 export function verticalOffset(value) {
     if(!Number.isFinite(value))return defaultVerticalOffset;
-    const rounded=verticalOffsetStep*Math.round(value/verticalOffsetStep);
-    return Math.max(minVerticalOffset,Math.min(maxVerticalOffset,rounded));
+    return Math.max(minVerticalOffset,Math.min(maxVerticalOffset,Math.round(value)));
 }
 export function waveName(value) {
     const n=volumeStep(value);

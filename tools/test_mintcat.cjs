@@ -332,7 +332,7 @@ function checkEmbeddedPreview(gray){
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
     assert.deepEqual(groups.map(g=>g.children[0].text),["风格",...(catalog[0].weakpoint?["弱点击杀效果"]:[]),"击杀条展示","累加计数","图标大小","图标垂直位置","短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
     for(const group of groups){
-        const slider=["图标大小","图标垂直位置","短提示音音量"].includes(group.children[0].text);
+        const slider=["图标大小","图标垂直位置"].includes(group.children[0].text);
         assert(visible(group.children[1]).some(w=>w.name===(slider?"Slider":"ComboBoxString")));
         assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its control");
         assert(group.slot.padding.Bottom>group.children[0].slot.padding.Bottom,"leave more space between settings");
@@ -347,9 +347,12 @@ function checkEmbeddedPreview(gray){
     assert.equal(panels.length,0,"preview added a top-level viewport panel");
     select("风格",gray.name);
     verifyVisible(gray,1,"counter",false,previewNodes(page));
-    select("图标大小","175%");assert.equal(setting("size"),175);
+    select("图标大小","151%");assert.equal(setting("size"),151);
     children=previewNodes(page);
-    assert(children.some(w=>w.scale===1.75),"embedded preview failed to resize");
+    assert(children.some(w=>Math.abs(w.scale-1.51)<1e-10),"embedded preview did not resize by 1%");
+    select("图标垂直位置","上移 3%");assert.equal(setting("offset-y"),-3);
+    assert(hudAnchor(previewNodes(page))<0.5,"embedded preview did not move to its new offset");
+    select("图标垂直位置","默认位置");
     select("图标大小","150%");assert.equal(setting("size"),150);
     // Reproduce the screenshot settings and ensure hiding the HUD number leaves its selector accessible.
     select("图标大小","125%");select("累加计数","隐藏");
@@ -676,17 +679,9 @@ async function layerCheck(){
     const hit=()=>{local().stats.props.TotalKills++;advance(150);};
     const musicVisible=()=>visible(openHub()).some(w=>w.text==="背景音乐连续击杀策略");
     assert(musicVisible());
-    const settings=openHub(),musicSlider=visible(settings).filter(w=>w.name==="Slider").at(-1);
-    assert.equal(musicSlider.step,0.1);
-    const drag=fraction=>bindings.get(musicSlider.GetAddress())(musicSlider,[fraction]);
-    drag(0.61);flush();
-    drag(0.82);flush();
-    assert.equal(store.get(saveDir+"music-control/command.json"),undefined,"dragging replayed music on an intermediate step");
-    assert.equal(setting("runtime").version,"1.0.9");
+    select("背景音乐音量","80%");
     assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicVolume,80);
-    advance(225);
-    assert.equal(command().volume,80,"settled drag did not preview its final volume");
-    assert.equal(musicSlider.value,0.8);
+    assert.equal(command().volume,80,"volume dropdown did not preview its selected level");
     advance(9100);
     hit();const first=command().id;
     hit();assert.equal(sounds.length,2,"built-in short cue should restart on the next kill");assert.equal(command().id,first);
