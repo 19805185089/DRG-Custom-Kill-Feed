@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "战地",
+  "windowMs": 3500,
+  "tiers": [
+    {"kills": 1, "file": "01.webpack"}
+  ],
+  "weakpoint": "headshot.webpack",
+  "weakpointTint": "#e6373f"
+}

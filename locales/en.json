@@ -1,6 +1,10 @@
 {
   "messages": {
     "preview.weakHit": "Simulate weakpoint kill +1",
+    "battlefieldCue": "Battlefield kill cue",
+    "battlefieldCueOriginal": "Battlefield 1",
+    "battlefieldCueNew": "Battlefield V",
+    "weakTier": "Weakpoint tier ≥{0}",
     "normalKill": "Normal kill",
     "weakpoint": "Weakpoint kill feedback",
     "weakOff": "Off",
@@ -91,9 +95,10 @@
     "preview.pick": "Choose file",
     "preview.folder": "Choose folder",
     "preview.credits": "Asset credits",
-    "preview.creditBody": "The Big Dog voice comes from Bilibili’s Big Dog Tap. Its final cue extends the original vowel. The four character styles use the regular kill cue from BFV Kill Feed. The character art is fan art, and the dog image is cropped from a supplied screenshot."
+    "preview.creditBody": "The Big Dog voice comes from Bilibili’s Big Dog Tap. Character icons are fan art. The Battlefield skulls and Battlefield V cue were supplied by the project owner. The shared Battlefield 1 cue comes from the BFV Kill Feed project."
   },
   "styleNames": {
+    "battlefield": "Battlefield",
     "00-ds-girl": "DeepSeek Whale Girl",
     "big-dog": "Big Dog Voice",
     "fate-gray": "Gray",

@@ -15,13 +15,15 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/"skills/drg-kill-assets/scripts"))
 from build_style import build
+from package_extension import weakpoint_files
 from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
-release = "Custom-Kill-Feed-MintCat-1.0.9.zip"
-extended_release = "Custom-Kill-Feed-MintCat-Full-1.0.9.zip"
-overlay = "Custom-Kill-Feed-Styles-1.0.9.zip"
+version = "1.1.0"
+release = f"Custom-Kill-Feed-MintCat-{version}.zip"
+extended_release = f"Custom-Kill-Feed-MintCat-Full-{version}.zip"
+overlay = f"Custom-Kill-Feed-Styles-{version}.zip"
 page_names = {"en": "Kill-Feed-Preview.html", "zh-CN": "连杀验收台.html"}
 
 def write_installer(package, target):
@@ -64,9 +66,8 @@ def unpack_extensions(destination, extra_packages=()):
                 (folder / "style.json").write_bytes(data)
                 prefix = f"{base}Styles/{style_id}/"
                 spec = json.loads(data)
-                files = [tier["file"] for tier in spec["tiers"]]
-                if spec.get("weakpoint"): files.append(spec["weakpoint"])
-                for filename in files:
+                files = {tier["file"] for tier in spec["tiers"]} | weakpoint_files(spec)
+                for filename in sorted(files):
                     if not re.fullmatch(r"[A-Za-z0-9_-]+[.]webpack", filename):
                         raise ValueError(f"{package.name}: invalid tier filename {filename}")
                     (folder / filename).write_bytes(archive.read(prefix + filename))

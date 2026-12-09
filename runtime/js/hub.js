@@ -1,7 +1,9 @@
 import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
-import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset} from "./feedback.js";
-export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
+import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,hasBattlefieldCue} from "./feedback.js";
+import {hasWeakpoint} from "./streak.js";
+import {weakpointMusic} from "./weakpoint.js";
+export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getBattlefieldCue,hasBattlefieldVCue,changeBattlefieldCue,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",unifiedMenuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
     // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
@@ -157,9 +159,9 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         const styleOptions=styles.map(s=>[s.id,duplicates.has(s.name)?s.name+" ("+s.id+")":s.name]);
         dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style",()=>{for(const sync of syncControls)sync();syncNumbers();syncAudio();});
 
-        if(styles.some(s=>s.weakpoint)){
+        if(styles.some(hasWeakpoint)){
             const weakLine=dropdown(tr("weakpoint"),[[false,tr("weakOff")],[true,tr("weakOn")]],getWeak,changeWeak,"visual");
-            const syncWeak=()=>game(weakLine,"SetVisibility",getActive()?.weakpoint?0:1);
+            const syncWeak=()=>game(weakLine,"SetVisibility",hasWeakpoint(getActive())?0:1);
             syncControls.push(syncWeak);syncWeak();
         }
         const syncNumbers=()=>game(numbersLine,"SetVisibility",getLayout()==="row"?1:0);
@@ -169,6 +171,14 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         slider(tr("scale"),50,250,getScale,changeScale);
         slider(tr("offset"),minVerticalOffset,maxVerticalOffset,getOffsetY,changeOffsetY,
             value=>verticalOffsetLabel(value,defaultVerticalOffset));
+        if(styles.some(hasBattlefieldCue)){
+            const options=[["original",tr("battlefieldCueOriginal")]];
+            if(hasBattlefieldVCue())options.push(["bfv",tr("battlefieldCueNew")]);
+            options.push(["off",tr("weakOff")]);
+            const cueLine=dropdown(tr("battlefieldCue"),options,getBattlefieldCue,changeBattlefieldCue,"cueVolume");
+            const syncCue=()=>game(cueLine,"SetVisibility",hasBattlefieldCue(getActive())?0:1);
+            syncControls.push(syncCue);syncCue();
+        }
         const levels=Array.from({length:11},(_,i)=>[i*10,i*10+"%"]);
         dropdown(tr("volume"),levels,getVolume,changeVolume,"cueVolume");
         const seconds=Array.from({length:20},(_,i)=>[i+1,tr("secondsValue",i+1)]);
@@ -179,7 +189,7 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         const soundDedup=dropdown(tr("soundDeduplicate"),deduplicate,getSoundDeduplicate,changeSoundDeduplicate,"visual");
         const musicRows=[];
         let musicDedup;
-        const hasMusic=s=>s && (s.weakpoint?.musicMs>0 || s.tiers.some(t=>t.musicMs>0));
+        const hasMusic=s=>s && (weakpointMusic(s) || s.tiers.some(t=>t.musicMs>0));
         if(styles.some(hasMusic)){
             musicRows.push(dropdown(tr("musicVolume"),levels,getMusicVolume,changeMusicVolume,"musicVolume"));
             musicRows.push(dropdown(tr("musicLimit"),seconds,getMusicLimit,changeMusicLimit,"visual"));

@@ -10,6 +10,7 @@ const unifiedAvailable=menuMode==="unified"||menuMode==="combined";
 const saveDir="/game/FSD/Saved/SaveGames/Mods/Custom Kill Feed/";
 const catalogText=fs.readFileSync(path.join(saved,"catalog.json"),"utf8");
 const catalog=JSON.parse(catalogText).styles;
+const battlefieldCueKey="c34a39340803fe8a491d635dfafae10bb31a0abf15a56337296fa84154dd6314.wav";
 const style=id=>{const value=catalog.find(x=>x.id===id);assert(value,id);return value;};
 const panels=[],sounds=[],bindings=new Map(),store=new Map(),nativeTimers=[],mapEvents=[];
 let now=5000,uid=1,onPre,onPost,registered=0,catalogReady=false,inCave=false;
@@ -125,6 +126,7 @@ const methods={
     SetStretchDirection:(o,value)=>{o.stretchDirection=value;},
     SetText:(o,text)=>{o.text=text;},SetVisibility:(o,value)=>{o.visibility=value;},
     SetRenderOpacity:(o,value)=>{o.opacity=value;},
+    SetColorAndOpacity:(image,value)=>{image.tint=value;},
     AddChild:attach,AddChildToCanvas:attach,ClearChildren:o=>{for(const w of [...o.children])detach(w);},
     ImportFileAsTexture2D:(_o,pc,file)=>{
         if(pc===local().controller){
@@ -330,7 +332,7 @@ function checkEmbeddedPreview(gray){
     const page=openHub();
     advance(150);
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
-    assert.deepEqual(groups.map(g=>g.children[0].text),["风格",...(catalog[0].weakpoint?["弱点击杀效果"]:[]),"击杀条展示","累加计数","图标大小","图标垂直位置","短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
+    assert.deepEqual(groups.map(g=>g.children[0].text),["风格",...((catalog[0].weakpoint || catalog[0].weakpointTiers?.length)?["弱点击杀效果"]:[]),"击杀条展示","累加计数","图标大小","图标垂直位置",...(catalog[0].tiers.some(t=>t.soundKey===battlefieldCueKey)?["战地系短音"]:[]),"短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
     for(const group of groups){
         const slider=["图标大小","图标垂直位置"].includes(group.children[0].text);
         assert(visible(group.children[1]).some(w=>w.name===(slider?"Slider":"ComboBoxString")));
@@ -760,6 +762,125 @@ async function weakpointCheck(){
     select("弱点击杀效果","关闭");assert(!bindings.has(pawn.GetAddress()));
     console.log("Weakpoint: opt-in, icon-only inheritance, row history, mixed kills and unbind passed.");
 }
+async function weakpointTierCheck(){
+    const data=JSON.parse(currentCatalog),style=data.styles[0],normal=style.tiers[0];
+    const low=data.styles[1].tiers[0],high=data.styles[2].tiers[0];
+    const cue=data.styles[3].tiers[0];
+    assert.equal(new Set([normal,low,high,cue].map(t=>t.folder)).size,4,"need four distinct media folders");
+    style.tiers=[normal];
+    style.weakpoint={folder:low.folder,ms:low.ms,soundMs:0};
+    style.weakpointTiers=[
+        {kills:2,folder:cue.folder,soundMs:cue.soundMs},
+        {kills:4,folder:high.folder,ms:high.ms,soundMs:0,musicMs:500}
+    ];
+    data.styles[1].weakpointTiers=style.weakpointTiers;
+    delete data.styles[1].weakpoint;
+    currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
+    await start();advance(150);openHub();flush();
+    select("弱点击杀效果","开启");
+    select("击杀条展示","平铺");
+    advance(1100);
+    const weak=()=>{
+        bindings.get(pawn.GetAddress())(pawn,[null,50,1,0,true,false]);
+        local().stats.props.TotalKills++;advance(150);
+    };
+    const icons=()=>portraitFiles(rendered()).filter(file=>file.startsWith("media/"));
+    weak();assert(icons().at(-1).startsWith(low.folder+"/"));assert.equal(sounds.at(-1),normal.folder+"/sound.wav");
+    weak();assert(icons().at(-1).startsWith(low.folder+"/"));assert.equal(sounds.at(-1),cue.folder+"/sound.wav");
+    weak();assert(icons().at(-1).startsWith(low.folder+"/"));assert.equal(sounds.at(-1),cue.folder+"/sound.wav");
+    weak();assert(icons().at(-1).startsWith(high.folder+"/"));assert.equal(sounds.at(-1),normal.folder+"/sound.wav");
+    assert.equal(JSON.parse(store.get(saveDir+"music-control/command.json")).folder,high.folder);
+    assert(icons().some(file=>file.startsWith(low.folder+"/")),"new tier altered earlier tiled icons");
+    select("风格",data.styles[1].name);select("弱点击杀效果","开启");
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+data.styles[1].id+".json")).weakEnabled,true,
+        "new-schema-only style did not persist the enabled switch");
+    select("风格",style.name);
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+style.id+".json")).weakEnabled,true);
+    console.log("Weakpoint tiers: threshold selection, legacy fallback, row history, partial assets and tier-only opt-in passed.");
+}
+async function battlefieldCueCheck(){
+    const data=JSON.parse(currentCatalog),style=data.styles[0],other=data.styles.find(item=>item.id==="big-dog") || data.styles[1];
+    const cue=style.tiers[0],weak=style.tiers.at(-1);
+    assert.notEqual(cue.folder,weak.folder,"need a distinct dedicated weakpoint cue");
+    for(const tier of style.tiers)tier.soundKey=battlefieldCueKey;
+    cue.soundMs=1000;cue.musicMs=1000;
+    style.weakpoint={folder:weak.folder,ms:weak.ms,soundMs:500,soundKey:"dedicated-weakpoint.wav"};
+    currentCatalog=JSON.stringify(data);catalogReady=controllerReady=true;
+    await start();advance(150);openHub();
+    const hit=()=>{local().stats.props.TotalKills++;advance(150);};
+    const row=()=>visible(openHub()).find(w=>w.name==="VerticalBox" && w.children[0]?.text==="战地系短音");
+    assert(row(),"missing shared cue switch");
+    assert.equal(row().children[1].children[0].selected,"战地 1");
+    hit();
+    assert.equal(sounds.at(-1),cue.folder+"/sound.wav");
+    const beforeMusic=JSON.parse(store.get(saveDir+"music-control/command.json"));
+    select("战地系短音","关闭");
+    assert.equal(stops,1,"disabling did not stop the active shared cue");
+    const before=sounds.length;
+    hit();assert.equal(sounds.length,before);
+    assert.equal(JSON.parse(store.get(saveDir+"music-control/command.json")).id,beforeMusic.id,
+        "disabling the short cue stopped background music");
+    assert(portraitFiles(rendered()).some(file=>style.tiers.some(tier=>file.startsWith(tier.folder+"/"))));
+
+    select("弱点击杀效果","开启");advance(1100);
+    bindings.get(pawn.GetAddress())(pawn,[null,50,1,0,true,false]);
+    hit();assert.equal(sounds.at(-1),weak.folder+"/sound.wav");
+
+    select("风格",other.name);
+    if(!other.tiers.some(t=>t.soundKey===battlefieldCueKey))assert(!row(),"unrelated style received the shared cue switch");
+    select("风格",style.name);
+    assert.equal(row().children[1].children[0].selected,"关闭");
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+style.id+".json")).battlefieldCue,"off");
+    if(data.battlefieldVCue){
+        const alternate=data.battlefieldVCue;
+        assert(row().children[1].children[0].options.includes("战地 5"));
+        const beforeMusicChange=store.get(saveDir+"music-control/command.json");
+        select("战地系短音","战地 5");
+        assert.equal(store.get(saveDir+"music-control/command.json"),beforeMusicChange);
+        hit();
+        assert.equal(sounds.at(-1),alternate.folder+"/sound.wav");
+        assert(portraitFiles(rendered()).some(file=>style.tiers.some(tier=>file.startsWith(tier.folder+"/"))));
+        select("短提示音音量","40%");
+        assert.equal(sounds.at(-1),alternate.folder+"/sound-40.wav");
+        select("风格",other.name);select("风格",style.name);
+        assert.equal(row().children[1].children[0].selected,"战地 5");
+        assert.equal(setting("style-"+style.id).battlefieldCue,"bfv");
+        select("战地系短音","战地 1");hit();
+        assert(sounds.at(-1).startsWith("media/") && !sounds.at(-1).startsWith(alternate.folder+"/"));
+    }else assert(!row().children[1].children[0].options.includes("战地 5"));
+    console.log("Battlefield cue: default, opt-out, stop, weakpoint/music isolation, and per-style persistence passed.");
+}
+async function battlefieldStyleCheck(){
+    const style=catalog.find(s=>s.id==="battlefield");
+    assert(style?.weakpointTint,"run this test with the prepared Battlefield style");
+    const {battlefieldVCue}=JSON.parse(currentCatalog);
+    assert(battlefieldVCue,"fixture needs both Battlefield cues");
+    store.set(saveDir+"selected.json",JSON.stringify(style.id));
+    catalogReady=controllerReady=true;
+    await start();advance(150);openHub();
+    select("弱点击杀效果","开启");advance(1100);
+    const hit=(weak=false)=>{
+        if(weak)bindings.get(pawn.GetAddress())(pawn,[null,50,1,0,true,false]);
+        local().stats.props.TotalKills++;advance(150);
+    };
+    const icon=()=>rendered().find(w=>w.name==="Image" && w.props.Brush?.ResourceObject?.props.file.includes("media/"));
+    const white=undefined;
+    hit();assert.equal(icon().tint,white);
+    hit(true);assert(icon().tint.R>0.7 && icon().tint.G<0.06);
+    assert.equal(sounds.at(-1),style.tiers[0].folder+"/sound.wav");
+    hit();assert.equal(icon().tint.G,1,"the next ordinary kill must reset to white");
+
+    select("击杀条展示","平铺");select("图标大小","50%");
+    select("战地系短音","战地 5");
+    advance(style.windowMs);
+    hit();hit(true);
+    const icons=rendered().filter(w=>w.name==="Image" && w.props.Brush?.ResourceObject?.props.file.includes("media/"));
+    assert.equal(icons.length,2);
+    assert.equal(icons[0].tint?.G ?? 1,1);
+    assert(icons[1].tint.R>0.7 && icons[1].tint.G<0.06);
+    assert.equal(sounds.at(-1),battlefieldVCue.folder+"/sound.wav");
+    console.log("Battlefield style: white normal skull, red weakpoint skull, independent tiled color and both cues passed.");
+}
 async function rowCheck(){
     const data=JSON.parse(currentCatalog);
     const theme=data.styles.find(s=>s.windowMs>1000 && s.tiers[0].ms.length>2 && s.tiers[1]?.kills>2);
@@ -819,5 +940,20 @@ async function rowCheck(){
     assert.equal(frames(rendered()).length,0,"batched icons must also expire after two seconds");
     console.log("Centered row: 100-icon cap, width fit, independent animation, two-second expiry and separate streak timer passed.");
 }
-const test=scenario==="--queue-check"?queueCheck:scenario==="--queue-dedup-check"?()=>queueCheck(true):scenario==="--weakpoint-check"?weakpointCheck:scenario==="--layer-check"?layerCheck:scenario==="--audio-check"?audioCheck:scenario==="--timer-check"?timerCheck:scenario==="--hub-check"?hubCheck:scenario==="--menu-compat-check"?menuCompatCheck:scenario==="--row-check"?rowCheck:run;
+const checks=new Map([
+    ["--queue-check",queueCheck],
+    ["--queue-dedup-check",()=>queueCheck(true)],
+    ["--weakpoint-check",weakpointCheck],
+    ["--weakpoint-tier-check",weakpointTierCheck],
+    ["--layer-check",layerCheck],
+    ["--audio-check",audioCheck],
+    ["--timer-check",timerCheck],
+    ["--hub-check",hubCheck],
+    ["--menu-compat-check",menuCompatCheck],
+    ["--row-check",rowCheck],
+    ["--battlefield-cue-check",battlefieldCueCheck],
+    ["--battlefield-style-check",battlefieldStyleCheck]
+]);
+const test=scenario===undefined ? run : checks.get(scenario);
+if(!test)throw Error("Unknown check: "+scenario);
 test().catch(e=>{console.error(e);process.exitCode=1;});

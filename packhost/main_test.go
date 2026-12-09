@@ -3,10 +3,12 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,6 +103,74 @@ func TestReadPackMedia(t *testing.T) {
 	}
 	if w, e := os.ReadFile(v.wave); e != nil || waveDurationMs(w) == 0 {
 		t.Fatal("unusable extracted cue")
+	}
+}
+
+func TestPrepareWeakpointTiers(t *testing.T) {
+	source, saved := t.TempDir(), t.TempDir()
+	style := filepath.Join(source, "Styles", "weak-tiers")
+	makeTestStyle(t, style)
+	wav, err := os.ReadFile("../styles/big-dog/01.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	pack := zip.NewWriter(&buf)
+	for name, content := range map[string][]byte{"tier.json": []byte(`{"version":1}`), "sound.wav": wav} {
+		file, err := pack.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = file.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pack.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(style, "head-cue.webpack"), buf.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	config := `{"version":1,"name":"Test","windowMs":3500,"tiers":[{"kills":1,"file":"01.webpack"}],
+	     "weakpoint":"01.webpack","weakpointTiers":[{"kills":3,"file":"head-cue.webpack"},{"kills":5,"file":"missing.webpack"}]}`
+	if err := os.WriteFile(filepath.Join(style, "style.json"), []byte(config), 0644); err != nil {
+		t.Fatal(err)
+	}
+	read := func() ([]preparedStyle, []string) {
+		t.Helper()
+		if err := prepare(source, saved); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(saved, "Saved", "SaveGames", "Mods", saveFolder, "catalog.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Styles   []preparedStyle
+			Warnings []string
+		}
+		if err = json.Unmarshal(raw, &result); err != nil || len(result.Styles) != 1 {
+			t.Fatalf("expected a usable style even when optional entries fail: %s (%v)", raw, err)
+		}
+		return result.Styles, result.Warnings
+	}
+	styles, warnings := read()
+	got := styles[0]
+	if got.Weakpoint == nil || len(got.Weakpoint.Ms) == 0 || len(got.WeakpointTiers) != 1 {
+		t.Fatalf("legacy fallback and available tiers must coexist: %#v", got)
+	}
+	if weak := got.WeakpointTiers[0]; weak.Kills != 3 || weak.SoundMs == 0 || len(weak.Ms) != 0 {
+		t.Fatalf("expected a three-kill audio-only weakpoint tier: %#v", weak)
+	}
+	if !strings.Contains(strings.Join(warnings, "\n"), "missing.webpack") {
+		t.Fatalf("missing optional tier should produce a warning: %v", warnings)
+	}
+	if err := os.WriteFile(filepath.Join(style, "style.json"), []byte(strings.Replace(config, `"kills":5`, `"kills":3`, 1)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	styles, warnings = read()
+	if styles[0].Weakpoint == nil || len(styles[0].WeakpointTiers) != 0 || !strings.Contains(strings.Join(warnings, "\n"), "increasing positive kill thresholds") {
+		t.Fatalf("invalid weakpoint ordering should preserve the ordinary style and legacy fallback: %#v %v", styles, warnings)
 	}
 }
 func TestRejectBrokenStyleAndKeepOthers(t *testing.T) {

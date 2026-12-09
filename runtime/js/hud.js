@@ -1,9 +1,11 @@
 import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
 import {waveName,transitionWeight,iconLayout,rowLifetimeMs} from "./feedback.js";
 import {tierForCount} from "./streak.js";
+import {applyWeakpoint} from "./weakpoint.js";
 export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     let panel=null,img,label,shown=null,frame=-1,lastCounterTexture=null;
     const textures=new Map(), frameLimit=128;
+    const appliedTints=new WeakMap();
     let ownerKey=null,embedded=null;
     let under, fading=false, digits, digitFolder=null, glyphs=[],cells=[];
     let row=null,normal=null,rowImages=[],appliedScale=0;
@@ -72,6 +74,16 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         }
         return tex;
     }
+    function tintPortrait(image,hex){
+        if(appliedTints.get(image)===hex)return;
+        const toLinear=offset=>{
+            if(!hex)return 1;
+            const channel=parseInt(hex.slice(offset,offset+2),16)/255;
+            return channel<=0.04045 ? channel/12.92 : ((channel+0.055)/1.055)**2.4;
+        };
+        game(image,"SetColorAndOpacity",{R:toLinear(1),G:toLinear(3),B:toLinear(5),A:1});
+        appliedTints.set(image,hex);
+    }
     function drawRow(state,now,firstDraw=false){
         const items=state.hits.filter(hit=>now-hit.at<rowLifetimeMs).slice(-rowCapacity);
         for(let i=0;i<items.length;i++){
@@ -81,6 +93,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
                 add(cell,pic);add(row,cell);rowImages.push({cell,img:pic});
             }
             const slot=rowImages[i],hit=items[i],tier=hit.tier;
+            tintPortrait(slot.img,tier.tint);
             const index=state.still?tier.ms.length-1:frameIndex(tier.ms,now-hit.at);
             const key=frameKey(tier,index);
             if((firstDraw || slot.failedKey!==key) && (slot.key!==key || !usable(slot.tex))){
@@ -189,7 +202,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         const t=state.tier;
         const key=frameKey(t,idx);
         const tex=frameTexture(state.pc,key);
-        setBrush(img,tex,key);lastCounterTexture=tex;frame=idx;
+        setBrush(img,tex,key);tintPortrait(img,t.tint);lastCounterTexture=tex;frame=idx;
     }
     function frameIndex(ms,elapsed){
         let index=0;
@@ -238,7 +251,10 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             resize(world,horizontal);
             game(normal,"SetVisibility",horizontal?1:3);game(row,"SetVisibility",horizontal?3:1);
             fading=!!(!demo && !horizontal && previous && !previous.demo && previous.styleId===style.id && !previous.horizontal && n>previous.n && tier.kills>previous.tier.kills && usable(lastCounterTexture) && Date.now()<previous.until);
-            if(fading){game(under,"SetBrushFromTexture",lastCounterTexture,false);game(under,"SetRenderOpacity",1);}
+            if(fading){
+                game(under,"SetBrushFromTexture",lastCounterTexture,false);
+                tintPortrait(under,previous.tier.tint);game(under,"SetRenderOpacity",1);
+            }
             game(under,"SetVisibility",fading?3:1);game(img,"SetRenderOpacity",fading?0:1);
             const duration=tier.ms.reduce((a,b)=>a+b,0);
             const now=Date.now(),timing=options.timing,hits=options.hits ?? [];
@@ -249,10 +265,11 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             frame=-1;
             if(horizontal){
                 state.still=!!options.still || rowIdle;
-                state.hits=rowIdle?[{at:now,tier}]:hits.map(hit=>({
-                    at:hit.at,tier:style.weakpoint?.ms?.length && options.weakRanks?.has(hit.rank)
-                        ?style.weakpoint:tierForCount(style.tiers,hit.rank)
-                }));
+                state.hits=rowIdle?[{at:now,tier}]:hits.map(hit=>{
+                    const ordinary=tierForCount(style.tiers,hit.rank);
+                    return {at:hit.at,tier:options.weakRanks?.has(hit.rank)
+                        ?applyWeakpoint(style,ordinary,hit.rank):ordinary};
+                });
                 drawRow(state,now,true);
             }else draw(state,firstFrame);
             game(panel,"SetVisibility",3);

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 from pack import pack
-from package_extension import package_extension
+from package_extension import package_extension, weakpoint_files
 from PIL import Image
 
 
@@ -39,12 +39,19 @@ def build(source, target):
             icon = webp if webp.is_file() else stem.with_suffix(".png")
             music = stem.with_suffix(".music.wav")
             pack(icon, stem.with_suffix(".wav"), result / file, music if music.is_file() else None)
-        weak = style.get("weakpoint")
-        if weak:
-            if not isinstance(weak, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+[.]webpack", weak):
-                raise ValueError("Invalid weakpoint pack filename")
-            if not (result / weak).exists():
-                (result / weak).write_bytes((source / weak).read_bytes())
+        for weak in sorted(weakpoint_files(style)):
+            bundle = result / weak
+            if bundle.exists():
+                continue
+            if (source / weak).is_file():
+                bundle.write_bytes((source / weak).read_bytes())
+                continue
+            stem = source / Path(weak).stem
+            icon = next((stem.with_suffix(suffix) for suffix in (".webp", ".png")
+                         if stem.with_suffix(suffix).is_file()), None)
+            sound, music = stem.with_suffix(".wav"), stem.with_suffix(".music.wav")
+            pack(icon, sound if sound.is_file() else None, bundle,
+                 music if music.is_file() else None, optional=True)
         atlas = source / "counter.png"
         if atlas.exists():
             if atlas.stat().st_size > 1024 * 1024:

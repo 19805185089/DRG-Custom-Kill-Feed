@@ -18,3 +18,21 @@ export function counter(){
         }
     };
 }
+
+export function hasWeakpoint(style){
+    return !!(style?.weakpoint || style?.weakpointTiers?.length);
+}
+
+export function weakpointSources(style,ordinary,count){
+    const tiers=style.weakpointTiers;
+    const legacy=style.weakpoint;
+    const selected=tiers?.[0]?.kills<=count?tierForCount(tiers,count):legacy;
+    if(!selected)return null;
+    const choices=[selected,legacy,ordinary];
+    const visual=choices.find(t=>t?.ms?.length) ?? ordinary;
+    const tint=visual!==ordinary && typeof style.weakpointTint==="string" &&
+        /^#[a-f0-9]{6}$/i.test(style.weakpointTint) ? style.weakpointTint : undefined;
+    return {selected,visual,tint,
+        sound:choices.find(t=>t?.soundMs || t?.sound) ?? ordinary,
+        music:choices.find(t=>t?.musicMs || t?.music) ?? ordinary};
+}

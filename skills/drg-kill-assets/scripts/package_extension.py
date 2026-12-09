@@ -8,6 +8,32 @@ import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets/mintcat/js"
+SAFE_TIER = re.compile(r"[A-Za-z0-9_-]+[.]webpack")
+
+
+def weakpoint_files(spec):
+    files = set()
+    fallback = spec.get("weakpoint")
+    if fallback:
+        if not isinstance(fallback, str) or not SAFE_TIER.fullmatch(fallback):
+            raise ValueError("Invalid weakpoint pack filename")
+        files.add(fallback)
+    tiers = spec.get("weakpointTiers")
+    if tiers is None:
+        return files
+    if not isinstance(tiers, list):
+        raise ValueError("weakpointTiers must be an array")
+    previous = 0
+    for tier in tiers:
+        if not isinstance(tier, dict):
+            raise ValueError("List weakpoint tiers as {kills, file}")
+        kills, file = tier.get("kills"), tier.get("file")
+        if (type(kills) is not int or kills <= previous
+                or not isinstance(file, str) or not SAFE_TIER.fullmatch(file)):
+            raise ValueError("Weakpoint tiers require increasing positive thresholds and safe .webpack filenames")
+        files.add(file)
+        previous = kills
+    return files
 
 
 def package_extension(folder, output, style_id, credits=None):
@@ -16,11 +42,9 @@ def package_extension(folder, output, style_id, credits=None):
         raise ValueError("Use a Windows-safe lowercase style ID (letters, digits, _ and -)")
     spec = json.loads((folder / "style.json").read_bytes())
     tiers = {tier["file"] for tier in spec["tiers"]}
-    if spec.get("weakpoint"):
-        tiers.add(spec["weakpoint"])
-    if not tiers or not all(re.fullmatch(r"[A-Za-z0-9_-]+[.]webpack", n) for n in tiers):
+    if not tiers or not all(isinstance(n, str) and SAFE_TIER.fullmatch(n) for n in tiers):
         raise ValueError("Expected local .webpack filenames in style.json")
-    files = ["style.json", *sorted(tiers)]
+    files = ["style.json", *sorted(tiers | weakpoint_files(spec))]
     if (folder / "counter.png").is_file():
         files.append("counter.png")
     marker = (TEMPLATE / "ckf-extension.json").read_text().replace("{{style_id}}", style_id)

@@ -1,5 +1,6 @@
 // Bind to the local miner only. Never use a damage notification to increment the streak.
 import {usable,identity,game} from "./unreal.js";
+import {weakpointSources} from "./streak.js";
 
 export function weakpointTracker(){
     let owner=null,handle=-1,generation=0,fatalHits=0,weakAt=null;
@@ -36,12 +37,15 @@ export function weakpointTracker(){
     return {bind,consume,reset};
 }
 
-export function weakpointTier(tier,override){
-    if(!override)return tier;
-    return {...tier,folder:override.ms?.length?override.folder:tier.folder,
-        ms:override.ms?.length?override.ms:tier.ms,
-        soundFolder:override.soundMs?override.folder:tier.folder,soundMs:override.soundMs||tier.soundMs,
-        soundKey:override.soundMs?override.soundKey:tier.soundKey,
-        musicFolder:override.musicMs?override.folder:tier.folder,musicMs:override.musicMs||tier.musicMs,
-        musicKey:override.musicMs?override.musicKey:tier.musicKey};
+export function weakpointMusic(style){
+    return style?.weakpoint?.musicMs>0 ? style.weakpoint : style?.weakpointTiers?.find(tier=>tier.musicMs>0);
+}
+
+export function applyWeakpoint(style,tier,count){
+    const sources=weakpointSources(style,tier,count);
+    if(!sources)return tier;
+    const {visual,sound,music,tint}=sources;
+    return {...tier,folder:visual.folder,ms:visual.ms,tint,
+        soundFolder:sound.folder,soundMs:sound.soundMs,soundKey:sound.soundKey,
+        musicFolder:music.folder,musicMs:music.musicMs,musicKey:music.musicKey};
 }

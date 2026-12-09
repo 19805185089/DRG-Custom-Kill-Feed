@@ -28,12 +28,14 @@ type tierRef struct {
 	File  string
 }
 type manifest struct {
-	AudioDefaults json.RawMessage `json:"audioDefaults"`
-	Version       int
-	Name          string
-	Weakpoint     string
-	WindowMs      int
-	Tiers         []tierRef
+	AudioDefaults  json.RawMessage `json:"audioDefaults"`
+	Version        int
+	Name           string
+	Weakpoint      string
+	WeakpointTiers json.RawMessage `json:"weakpointTiers"`
+	WeakpointTint  json.RawMessage `json:"weakpointTint"`
+	WindowMs       int
+	Tiers          []tierRef
 }
 type tier struct {
 	kills   int
@@ -46,11 +48,32 @@ type tier struct {
 	musicMs int
 }
 type style struct {
-	audioDefaults json.RawMessage
-	id, name      string
-	window        time.Duration
-	weakpointPath string
-	tiers         []tier
+	audioDefaults  json.RawMessage
+	id, name       string
+	window         time.Duration
+	weakpointPath  string
+	weakpointTint  string
+	weakpointTiers []tierRef
+	weakpointError error
+	tiers          []tier
+}
+
+func parseWeakpointTiers(raw json.RawMessage) ([]tierRef, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var refs []tierRef
+	if err := json.Unmarshal(raw, &refs); err != nil {
+		return nil, err
+	}
+	previous := 0
+	for _, ref := range refs {
+		if ref.Kills <= previous || !safeTier.MatchString(ref.File) {
+			return nil, errors.New("expected increasing positive kill thresholds and safe .webpack filenames")
+		}
+		previous = ref.Kills
+	}
+	return refs, nil
 }
 
 func readMember(files map[string]*zip.File, name string) ([]byte, error) {
@@ -100,7 +123,7 @@ func waveDurationMs(b []byte) int {
 	return (data*1000 + rate*channels*2 - 1) / (rate * channels * 2)
 }
 
-func loadTier(path, cache string, kills int) (tier, error) {
+func loadTier(path, cache string, kills int, optional bool) (tier, error) {
 	t := tier{kills: kills, path: path}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -138,8 +161,6 @@ func loadTier(path, cache string, kills int) (tier, error) {
 	if err = json.Unmarshal(data, &spec); err != nil {
 		return t, err
 	}
-	// Rank zero is reserved for the optional per-hit replacement.
-	optional := kills == 0
 	hasIcon := spec.Icon != "" || len(spec.FrameMs) != 0
 	expectedEntries := len(spec.FrameMs) + 1
 	if hasIcon {
@@ -260,6 +281,11 @@ func loadOverlay(dir, override, cache string) (style, error) {
 	if safeTier.MatchString(m.Weakpoint) {
 		s.weakpointPath = locate(m.Weakpoint)
 	}
+	s.weakpointTiers, s.weakpointError = parseWeakpointTiers(m.WeakpointTiers)
+	_ = json.Unmarshal(m.WeakpointTint, &s.weakpointTint)
+	for i := range s.weakpointTiers {
+		s.weakpointTiers[i].File = locate(s.weakpointTiers[i].File)
+	}
 	s.name = m.Name
 	s.audioDefaults = m.AudioDefaults
 	s.window = time.Duration(m.WindowMs) * time.Millisecond
@@ -278,7 +304,7 @@ func loadOverlay(dir, override, cache string) (style, error) {
 			library := filepath.Join(filepath.Dir(filepath.Dir(dir)), "Media")
 			t, e = loadBuiltinTier(compact, library, r.Kills)
 		} else {
-			t, e = loadTier(path, cache, r.Kills)
+			t, e = loadTier(path, cache, r.Kills, false)
 		}
 		if e != nil {
 			return s, fmt.Errorf("%s: %w", r.File, e)

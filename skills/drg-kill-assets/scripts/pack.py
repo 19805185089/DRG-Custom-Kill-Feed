@@ -21,12 +21,7 @@ def validate_audio(sound):
             raise ValueError("Incomplete WAV")
 
 
-def pack(icon, sound, target, music=None):
-    validate_audio(sound)
-    items = {}
-    if music is not None:
-        validate_audio(music)
-        items["music.wav"] = music.read_bytes()
+def add_icon(icon, items):
     durations = []
     with Image.open(icon) as src:
         if src.format not in ("PNG", "WEBP"):
@@ -49,8 +44,24 @@ def pack(icon, sound, target, music=None):
             items[f"frames/{i:03}.png"] = stream.getvalue()
             durations.append(duration)
     items["icon." + fmt] = icon.read_bytes()
-    items["sound.wav"] = sound.read_bytes()
-    items["tier.json"] = json.dumps({"version": 1, "icon": "icon." + fmt, "frameMs": durations}).encode()
+    return {"icon": "icon." + fmt, "frameMs": durations}
+
+
+def pack(icon, sound, target, music=None, *, optional=False):
+    if not optional and (icon is None or sound is None):
+        raise ValueError("Ordinary tiers need an icon and short cue")
+    if icon is None and sound is None and music is None:
+        raise ValueError("A weakpoint tier needs an icon, short cue, or background music")
+    items = {}
+    if sound is not None:
+        validate_audio(sound)
+    if music is not None:
+        validate_audio(music)
+        items["music.wav"] = music.read_bytes()
+    manifest = {"version": 1, **(add_icon(icon, items) if icon is not None else {})}
+    if sound is not None:
+        items["sound.wav"] = sound.read_bytes()
+    items["tier.json"] = json.dumps(manifest).encode()
     if sum(map(len, items.values())) > 32 * 1024 * 1024:
         raise ValueError("Tier exceeds 32 MiB")
     target.parent.mkdir(parents=True, exist_ok=True)

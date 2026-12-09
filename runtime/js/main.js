@@ -1,10 +1,14 @@
 import {usable,field,identity,localMissionPlayer,localStats,budget,lookupAPI} from "./unreal.js";
-import {counter,tierForCount} from "./streak.js";
+import {counter,hasWeakpoint,tierForCount} from "./streak.js";
 import {createHUD} from "./hud.js";
 import {createHub} from "./hub.js";
 
-import {audioDefaults,playbackMode,enqueueAudio,volumeStep,displayMode,scalePercent,verticalOffset,defaultVerticalOffset,rowLimit,rowLifetimeMs} from "./feedback.js";
-import {weakpointTracker,weakpointTier} from "./weakpoint.js";
+import {
+    audioDefaults,playbackMode,enqueueAudio,volumeStep,displayMode,scalePercent,
+    verticalOffset,defaultVerticalOffset,rowLimit,rowLifetimeMs,
+    isBattlefieldCue,hasBattlefieldCue,battlefieldCueMode,battlefieldSound
+} from "./feedback.js";
+import {applyWeakpoint,weakpointMusic,weakpointTracker} from "./weakpoint.js";
 const weakTracker=weakpointTracker(),weakRanks=new Set();
 let weakEnabled=false;
 function clearWeak(){weakTracker.reset();weakRanks.clear();}
@@ -15,7 +19,7 @@ let fingerprint="",lastMessage="",lastReport=0;
 let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
 const playing={sound:null,music:null};
 const waiting={sound:[],music:[]};
-let soundDeduplicate=false,musicDeduplicate=false;
+let soundDeduplicate=false,musicDeduplicate=false,battlefieldCue="original",battlefieldVCue=null;
 const profiles=new Map();
 const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
@@ -38,6 +42,7 @@ function applyProfile(style){
     }
     const defaults=audioDefaults(style.audioDefaults);
     enabled=p.enabled!==false;
+    battlefieldCue=battlefieldCueMode(p.battlefieldCue,battlefieldVCue);
     weakEnabled=p.weakEnabled===true;
     musicVolume=volumeStep(p.musicVolume);
     musicSeconds=Number.isInteger(p.musicSeconds)?Math.min(20,Math.max(1,p.musicSeconds)):defaults.musicSeconds;
@@ -55,7 +60,7 @@ function applyProfile(style){
 function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
 function saveProfile(){
     if(!active)return;
-    const file=profileFile(active),values={enabled,...(active.weakpoint?{weakEnabled}:{}),musicVolume,musicSeconds,musicMode,musicDeduplicate,soundDeduplicate,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
+    const file=profileFile(active),values={enabled,...(hasWeakpoint(active)?{weakEnabled}:{}),...(hasBattlefieldCue(active)?{battlefieldCue}:{}),musicVolume,musicSeconds,musicMode,musicDeduplicate,soundDeduplicate,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
     profiles.set(file,values);saveSetting(file,values);
 }
 function flushSettings(){
@@ -105,6 +110,11 @@ function changeVolume(value){
     volume=volumeStep(value);saveProfile();
     if(!volume){clearAudioQueue("sound");stopTrack("sound");}
 }
+function changeBattlefieldCue(value){
+    battlefieldCue=value;saveProfile();
+    waiting.sound=waiting.sound.filter(cue=>!isBattlefieldCue(cue.key,battlefieldVCue));
+    if(isBattlefieldCue(playing.sound?.key,battlefieldVCue))stopTrack("sound");
+}
 function changeLimit(value){maxSeconds=value;saveProfile();checkPlayback(Date.now());}
 function changeMode(value){playMode=value;clearAudioQueue("sound");saveProfile();}
 function changeMusicVolume(value){musicVolume=volumeStep(value);saveProfile();if(!musicVolume){clearAudioQueue("music");stopTrack("music");}}
@@ -123,7 +133,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.0.9",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.1.0",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -154,8 +164,9 @@ function playTier(tier,diagnostic,force=false,only=null){
         if(music && !tier.musicMs)continue;
         const mode=music?musicMode:playMode,level=music?musicVolume:volume;
         const key=music?diagnostic+"Music":diagnostic;
-        if(!level){stages[key]="Muted";continue;}
-        const task={tier,diagnostic:key,key:music?tier.musicKey:tier.soundKey};
+        const cue=music?tier:battlefieldSound(tier,battlefieldCue,battlefieldVCue);
+        if(!level || !cue){stages[key]="Muted";continue;}
+        const task={tier:cue,diagnostic:key,key:music?cue.musicKey:cue.soundKey};
         if(force)clearAudioQueue(track);
         if(playing[track] && !force && mode!=="interrupt"){
             if(mode==="queue")stages[key]=enqueueAudio(waiting[track],task,playing[track].key,music?musicDeduplicate:soundDeduplicate)?"Queued":"Skipped";
@@ -192,7 +203,7 @@ function preparePreview(kind,mount){
         const now=Date.now(),count=demoCount||1,tier=tierForCount(active.tiers,count);
         const live=lastHit && ((lastHit.timing && now<lastHit.timing.until) || (lastHit.retryAt && now<lastHit.retryUntil));
         if(sound && sound===soundRequest && revision===feedbackRevision && (kind!=="style" || !live))
-            playTier(kind==="musicVolume" && !tier.musicMs ? active.tiers.find(t=>t.musicMs) || (active.weakpoint?.musicMs?active.weakpoint:tier) : tier,
+            playTier(kind==="musicVolume" && !tier.musicMs ? active.tiers.find(t=>t.musicMs) || weakpointMusic(active) || tier : tier,
                 "previewSound",audioOnly || kind==="style",kind==="musicVolume"?"music":kind==="cueVolume"?"sound":null);
         if((kind==="style" || kind==="visual") && revision===feedbackRevision && live && lastHit.timing && !lastHit.retryAt)
             drawMission(now);
@@ -207,7 +218,7 @@ const hub=createHub({
     getLimit:()=>maxSeconds,changeLimit,getMode:()=>playMode,changeMode,
     getMusicVolume:()=>musicVolume,changeMusicVolume,getMusicLimit:()=>musicSeconds,changeMusicLimit,getMusicMode:()=>musicMode,changeMusicMode,
     getSoundDeduplicate:()=>soundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate:()=>musicDeduplicate,changeMusicDeduplicate,
-    getVolume:()=>volume,changeVolume,getLayout:()=>layout,changeLayout,
+    getVolume:()=>volume,changeVolume,getBattlefieldCue:()=>battlefieldCue,hasBattlefieldVCue:()=>!!battlefieldVCue,changeBattlefieldCue,getLayout:()=>layout,changeLayout,
     getScale:()=>scale,changeScale,getNumbers:()=>showNumbers,changeNumbers,
     getOffsetY:()=>offsetY,changeOffsetY,preparePreview,clearPagePreview
 });
@@ -220,6 +231,7 @@ function loadCatalog(){
     const refreshing=!!fingerprint;
     const id=active ? active.id : readSetting("selected.json",null,value=>value);
     styles=data.styles;
+    battlefieldVCue=data.battlefieldVCue?.folder && data.battlefieldVCue.soundMs>0 ? data.battlefieldVCue : null;
     const previous=active;active=styles.find(s=>s.id===id)||styles[0];
     if(!previous || previous.id!==active.id)stopPlayback();
     applyProfile(active);
@@ -238,9 +250,10 @@ function resetMission(){
     clearWeak();pc=playerRef=null;trackedOwner=previousRaw=null;lastHit=null;chain.clear();diagnosticAt=-Infinity;
 }
 function sample(now){
+    const useWeakpoint=weakEnabled && hasWeakpoint(active);
     if(now-lastLookup>=1000 || !lastLookup){
         lastLookup=now;playerRef=localMissionPlayer();pc=playerRef&&playerRef.pc;
-        if(active.weakpoint && weakEnabled){
+        if(useWeakpoint){
             try{
                 if(!playerRef)clearWeak();
                 stage("weakpoint",playerRef?weakTracker.bind(playerRef):"Waiting for local miner");
@@ -260,7 +273,7 @@ function sample(now){
     const delta=raw-previousRaw;previousRaw=raw;
     stage("stats","Ready: "+key);
     const hit=chain.sample(key,raw,now,active);
-    const weak=active.weakpoint && weakEnabled && weakTracker.consume(delta,now);
+    const weak=useWeakpoint && weakTracker.consume(delta,now);
     if(!hit)return;
     if(weakRanks.size){
         if(hit.count===delta)weakRanks.clear();
@@ -269,8 +282,8 @@ function sample(now){
     if(weak)weakRanks.add(hit.count);
     feedbackRevision++;
     stages.lastKill={style:active.id,time:now,total:raw,delta,count:hit.count,tier:hit.tier.kills};
-    if(active.weakpoint && weakEnabled)stages.lastKill.weakpoint=!!weak;
-    playTier(weakpointTier(hit.tier,weak && active.weakpoint),"audio");
+    if(useWeakpoint)stages.lastKill.weakpoint=!!weak;
+    playTier(weak ? applyWeakpoint(active,hit.tier,hit.count) : hit.tier,"audio");
     const hits=appendRowHits(lastHit?.hits ?? [],hit.count,delta,now);
     lastHit={owner:identity(pc),count:hit.count,hits,timing:null,retryAt:0,retryUntil:0,attempts:0};
     drawMission(now);
@@ -287,7 +300,8 @@ function drawMission(now){
     const hit=lastHit;
     if(!hit || !usable(pc) || identity(pc)!==hit.owner)return;
     hit.attempts++;hit.retryAt=0;
-    const tier=weakpointTier(tierForCount(active.tiers,hit.count),weakRanks.has(hit.count) && active.weakpoint);
+    const ordinary=tierForCount(active.tiers,hit.count);
+    const tier=weakRanks.has(hit.count)?applyWeakpoint(active,ordinary,hit.count):ordinary;
     const firstDisplay=stages.hud!=="Mission feedback submitted";
     try{
         hit.timing=hud.show(pc,tier,hit.count,active.counter,active,{timing:hit.timing,weakRanks,hits:hit.hits});

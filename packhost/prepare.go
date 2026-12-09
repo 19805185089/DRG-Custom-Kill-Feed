@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -23,13 +24,15 @@ type preparedTier struct {
 	Ms       []int  `json:"ms"`
 }
 type preparedStyle struct {
-	AudioDefaults json.RawMessage `json:"audioDefaults,omitempty"`
-	Weakpoint     *preparedTier   `json:"weakpoint,omitempty"`
-	Counter       string          `json:"counter,omitempty"`
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Window        int             `json:"windowMs"`
-	Tiers         []preparedTier  `json:"tiers"`
+	AudioDefaults  json.RawMessage `json:"audioDefaults,omitempty"`
+	Weakpoint      *preparedTier   `json:"weakpoint,omitempty"`
+	WeakpointTiers []preparedTier  `json:"weakpointTiers,omitempty"`
+	WeakpointTint  string          `json:"weakpointTint,omitempty"`
+	Counter        string          `json:"counter,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Window         int             `json:"windowMs"`
+	Tiers          []preparedTier  `json:"tiers"`
 }
 
 func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool {
@@ -138,6 +141,27 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 	}
 	return p, publishCache(tmp, dir)
 }
+func prepareBattlefieldCue(source, root string) (*preparedTier, error) {
+	path := filepath.Join(source, "Cues", "battlefield-v.wav")
+	wav, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	duration := waveDurationMs(wav)
+	if duration == 0 {
+		return nil, errors.New("invalid PCM16 WAV")
+	}
+	cue, err := prepareTier(root, tier{path: path, wave: path, soundMs: duration})
+	if err != nil {
+		return nil, err
+	}
+	cue.SoundKey = fmt.Sprintf("%x.wav", sha256.Sum256(wav))
+	return &cue, nil
+}
+
 func prepare(source, saved string) error {
 	mods := filepath.Join(saved, "Saved", "SaveGames", "Mods")
 	root := filepath.Join(mods, saveFolder)
@@ -190,7 +214,7 @@ func prepare(source, saved string) error {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", id, e))
 			continue
 		}
-		out := preparedStyle{AudioDefaults: s.audioDefaults, ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
+		out := preparedStyle{AudioDefaults: s.audioDefaults, WeakpointTint: s.weakpointTint, ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
 		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), styleRoots[id])
 		if glyphErr != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", s.id, glyphErr))
@@ -205,27 +229,43 @@ func prepare(source, saved string) error {
 			}
 			out.Tiers = append(out.Tiers, p)
 		}
-		if len(out.Tiers) == len(s.tiers) {
-			if s.weakpointPath != "" {
-				t, err := loadTier(s.weakpointPath, filepath.Join(root, "audio-cache"), 0)
+		if len(out.Tiers) != len(s.tiers) {
+			continue
+		}
+		prepareWeakpoint := func(path string, kills int) *preparedTier {
+			t, err := loadTier(path, filepath.Join(root, "audio-cache"), kills, true)
+			if err == nil {
+				var p preparedTier
+				p, err = prepareTier(root, t)
 				if err == nil {
-					var p preparedTier
-					p, err = prepareTier(root, t)
-					if err == nil {
-						out.Weakpoint = &p
-					}
-				}
-				if err != nil {
-					warnings = append(warnings, fmt.Sprintf("%s weakpoint: %v", id, err))
+					return &p
 				}
 			}
-			result = append(result, out)
+			warnings = append(warnings, fmt.Sprintf("%s weakpoint %s: %v", id, filepath.Base(path), err))
+			return nil
 		}
+		if s.weakpointPath != "" {
+			out.Weakpoint = prepareWeakpoint(s.weakpointPath, 0)
+		}
+		if s.weakpointError != nil {
+			warnings = append(warnings, fmt.Sprintf("%s weakpointTiers: %v", id, s.weakpointError))
+		}
+		for _, ref := range s.weakpointTiers {
+			if p := prepareWeakpoint(ref.File, ref.Kills); p != nil {
+				out.WeakpointTiers = append(out.WeakpointTiers, *p)
+			}
+		}
+		result = append(result, out)
+	}
+	battlefieldVCue, err := prepareBattlefieldCue(source, root)
+	if err != nil {
+		warnings = append(warnings, fmt.Sprintf("Battlefield V cue: %v", err))
 	}
 	b, e := json.Marshal(struct {
-		Styles   []preparedStyle `json:"styles"`
-		Warnings []string        `json:"warnings"`
-	}{result, warnings})
+		Styles          []preparedStyle `json:"styles"`
+		Warnings        []string        `json:"warnings"`
+		BattlefieldVCue *preparedTier   `json:"battlefieldVCue,omitempty"`
+	}{result, warnings, battlefieldVCue})
 	if e != nil {
 		return e
 	}

@@ -1,6 +1,10 @@
 {
   "messages": {
     "preview.weakHit": "模拟弱点击杀 +1",
+    "battlefieldCue": "战地系短音",
+    "battlefieldCueOriginal": "战地 1",
+    "battlefieldCueNew": "战地 5",
+    "weakTier": "弱点档位 ≥{0}",
     "normalKill": "普通击杀",
     "weakpoint": "弱点击杀效果",
     "weakOff": "关闭",
@@ -91,9 +95,10 @@
     "preview.pick": "选文件",
     "preview.folder": "选目录",
     "preview.credits": "素材来源",
-    "preview.creditBody": "大狗叫语音取自哔哩哔哩《大狗Tap》，最高档将末字人声延长后滑落收尾。四套角色风格使用 BFV Kill Feed 工程中的普通击杀原声音效。角色图标为本套生成的同人绘图，大狗表情来自提供的截图。"
+    "preview.creditBody": "大狗叫语音取自哔哩哔哩《大狗Tap》。角色图标为同人绘图。战地骷髅图标和战地 5 短音由项目制作者提供。共用的战地 1 短音取自 BFV Kill Feed 工程。"
   },
   "styleNames": {
+    "battlefield": "战地",
     "00-ds-girl": "大肥鱼娘",
     "big-dog": "大狗叫",
     "fate-gray": "格蕾",

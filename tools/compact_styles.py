@@ -2,6 +2,7 @@
 from pathlib import Path
 from zipfile import ZipFile
 from PIL import Image
+from package_extension import weakpoint_files
 import hashlib
 import io
 import json
@@ -41,8 +42,9 @@ def compact_styles(styles, js, encoded):
                 shutil.copyfile(folder / name, dest / name)
         manifest = json.loads((folder / "style.json").read_text())
         tier_files = {tier["file"] for tier in manifest["tiers"]}
+        weak_files = weakpoint_files(manifest)
         for tier in sorted(folder.glob("*.webpack")):
-            if tier.name == manifest.get("weakpoint"):
+            if tier.name in weak_files:
                 shutil.copyfile(tier, dest / tier.name)
                 if tier.name not in tier_files:
                     continue

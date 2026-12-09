@@ -39,6 +39,25 @@ export function waveName(value) {
     const n=volumeStep(value);
     return n===0 ? null : n===100 ? "sound.wav" : "sound-"+n+".wav";
 }
+// The catalog uses filenames and the browser uses bare digests for the same PCM cue.
+const battlefieldCueKey="c34a39340803fe8a491d635dfafae10bb31a0abf15a56337296fa84154dd6314";
+export function isBattlefieldCue(key,alternate) {
+    return key===battlefieldCueKey || key===battlefieldCueKey+".wav" || !!(key && key===alternate?.soundKey);
+}
+export function hasBattlefieldCue(style) {
+    return !!style?.tiers.some(tier=>isBattlefieldCue(tier.soundKey));
+}
+
+export function battlefieldCueMode(value,alternate) {
+    if(value===false || value==="off")return "off";
+    return value==="bfv" && alternate ? "bfv" : "original";
+}
+export function battlefieldSound(tier,mode,alternate) {
+    if(!isBattlefieldCue(tier.soundKey))return tier;
+    if(mode==="off")return null;
+    return mode==="bfv" && alternate ? alternate : tier;
+}
+
 export function transitionWeight(elapsed) {
     const t=Math.min(1,Math.max(0,elapsed/150));
     return t*t*(3-2*t);
@@ -55,13 +74,4 @@ export function iconLayout(percent, width) {
     if(!Number.isFinite(width) || width<=0)return {side:requested,capacity:1};
     const side=Math.min(requested,width);
     return {side,capacity:Math.max(1,Math.min(rowLimit,Math.floor(width/side)))};
-}
-export function rowTiers(count, tiers, capacity=rowLimit) {
-    const items=[];
-    let rank=0;
-    for(let k=Math.max(1,count-capacity+1);k<=count;k++){
-        while(rank+1<tiers.length && tiers[rank+1].kills<=k)rank++;
-        items.push(tiers[rank]);
-    }
-    return items;
 }
