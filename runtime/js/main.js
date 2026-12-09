@@ -23,6 +23,8 @@ let soundDeduplicate=false,musicDeduplicate=false,battlefieldCue="original",batt
 const profiles=new Map();
 const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
+const hubPollMs=2500;
+let hubRetryMs=hubPollMs;
 const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers,()=>offsetY);
 const hud=makeHUD(),pageHUD=makeHUD(),chain=counter();
 function readSetting(file, fallback, normalize){
@@ -319,7 +321,10 @@ RegisterLoadMapPreHook(()=>{
     try{hub.reset(true);}catch(e){stage("hub","Map reset failed: "+String(e));}
     try{hud.reset(true);}catch(e){stage("hud","Map reset failed: "+String(e));}
 });
-RegisterLoadMapPostHook(()=>{travel=false;resetMission();lastLookup=lastPoll=lastHub=0;});
+RegisterLoadMapPostHook(()=>{
+    travel=false;resetMission();lastLookup=lastPoll=lastHub=0;
+    hubRetryMs=hubPollMs;
+});
 setInterval(()=>budget(2200,()=>{
     if(travel)return;
     const now=Date.now();
@@ -336,7 +341,15 @@ setInterval(()=>budget(2200,()=>{
     try{hud.tick(Date.now());}
     catch(e){if(lastHit && lastHit.timing && Date.now()<lastHit.timing.until && !lastHit.retryAt)visualFailure(lastHit,e);else stage("preview","HUD frame failed: "+String(e));}
     try{hub.flush();}catch(e){stage("preview","Mod Hub update failed: "+String(e));}
-    if(now-lastHub>=2500){lastHub=now;try{stage("hub",hub.ensure(pc));}catch(e){stage("hub",String(e));}}
+    if(now-lastHub>=hubRetryMs){
+        try{
+            const status=hub.ensure(pc);
+            const awaitingActor=status==="Waiting for MintCat level actor";
+            hubRetryMs=awaitingActor && lastHub && stages.hub===status ? 2*hubPollMs : hubPollMs;
+            stage("hub",status);
+        }catch(e){stage("hub",String(e));}
+        lastHub=Date.now();
+    }
     try{pageHUD.tick(Date.now());}catch(e){stage("preview","Mod Hub animation failed: "+String(e));}
 }),25);
 report("JS loaded");

@@ -17,6 +17,8 @@ let now=5000,uid=1,onPre,onPost,registered=0,catalogReady=false,inCave=false;
 let runningTimer=null,nestedTimers=0,stops=0;
 let currentCatalog=catalogText;
 let viewportWidth=1920,worldGeneration=0,controllerReady=false,pageTextureReads=0;
+let levelActorReady=true,levelActorQueries=0;
+const removedWidgets=[];
 const brushWrites=[];
 let failNextPortrait=null,failedPortraits=0,missGlyph=false;
 function interruptPortrait(method,file){
@@ -100,6 +102,8 @@ const methods={
         if(cls.GetName()==="Mod_ModHub_C")return caveWorld?caveHost:rigHost;
         if(cls.GetName()==="MOD_UnifiedUI_C")return caveWorld?caveUnified:rigUnified;
         assert.notEqual(menuMode,"none","CKF tried to access a menu actor without a menu");
+        levelActorQueries++;
+        if(!levelActorReady)return null;
         return cls.GetName()===(caveWorld?"InitCave_C":"InitSpacerig_C")?(caveWorld?caveActor:rigActor):null;
     },
     GetLocalPlayerCharacter:()=>pawn,GetPlayerState:()=>local().controller.props.PlayerState,
@@ -118,7 +122,7 @@ const methods={
         }
         o.onScreen=true;o.attachedAt=now;panels.push(o);
     },
-    IsInViewport:o=>!!o.onScreen,RemoveFromParent:o=>{o.onScreen=false;detach(o);},
+    IsInViewport:o=>!!o.onScreen,RemoveFromParent:o=>{removedWidgets.push(o);o.onScreen=false;detach(o);},
     GetOwningPlayer:o=>o.props.owner,IsVisible:o=>[0,3,4].includes(o.visibility),
     GetParent:o=>o.parent||null,
     SetRenderScale:(o,value)=>{o.scale=value.X;},SetWidthOverride:(o,width)=>{o.width=width;},
@@ -580,6 +584,36 @@ async function hubCheck(){
     assert.equal(host,caveHost);assert(rigHost.IsValid());
     console.log("Independent H check: mission kill reached the viewport and the new cave menu registered a working preview while the old rig host remained available.");
 }
+async function debriefCheck(){
+    catalogReady=controllerReady=true;
+    inCave=true;selectHost();
+    await start();advance(150);
+    const oldPage=openHub();
+    const oldControls=visible(oldPage).filter(w=>bindings.has(w.GetAddress()));
+    assert(oldControls.length);
+    assert(previewNodes(oldPage).some(w=>w.name==="Image"));
+
+    // The outgoing UObjects remain valid when the host changes before a map hook.
+    closeHub();inCave=false;selectHost();worldGeneration++;
+    levelActorReady=false;
+    const removes=removedWidgets.length;
+    advance(2600);
+    assert.equal(removedWidgets.length,removes,"called RemoveFromParent on the outgoing preview");
+    assert(oldControls.every(w=>!bindings.has(w.GetAddress())),"outgoing callbacks remained bound");
+    assert.equal(setting("runtime").stages.hub,"Waiting for MintCat level actor");
+    advance(2500);
+    const probes=levelActorQueries;
+    advance(2500);
+    assert.equal(levelActorQueries,probes,"repeated missing actors should defer the next native lookup");
+    verifyKill(1,catalog[0],1,100,"counter");
+
+    levelActorReady=true;advance(2500);
+    assert.notEqual(openHub(),oldPage,"the outgoing page was reused in the replacement world");
+    leaveWorld();inCave=true;arrived();advance(150);
+    assert.notEqual(openHub(),oldPage);
+    assert.equal(nativeTimers.filter(t=>t.repeats).length,1);
+    console.log("Debrief: outgoing preview left to Unreal, missing actor lookup slowed, kill feedback and return registration passed.");
+}
 async function menuCompatCheck(){
     const theme=catalog[0];
     store.set(saveDir+"style-"+theme.id+".json",JSON.stringify({volume:60}));
@@ -949,6 +983,7 @@ const checks=new Map([
     ["--audio-check",audioCheck],
     ["--timer-check",timerCheck],
     ["--hub-check",hubCheck],
+    ["--debrief-check",debriefCheck],
     ["--menu-compat-check",menuCompatCheck],
     ["--row-check",rowCheck],
     ["--battlefield-cue-check",battlefieldCueCheck],

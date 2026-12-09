@@ -239,7 +239,11 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
             return "No compatible settings menu detected";
         const owner=usable(host)?host:world;
         const key=identity(owner);
-        if(hostId && hostId!==key)reset();
+        // The old world can leave valid-looking wrappers while destroying its widgets.
+        if(hostId && hostId!==key){
+            reset(true);
+            print("[Custom Kill Feed] Mod Hub host changed; released the old preview");
+        }
         hostId=key;
         if(!usable(mod)){
             // MintCat creates the level actor. Use full paths rather than another mod's InitCave.
