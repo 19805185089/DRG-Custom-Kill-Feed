@@ -913,7 +913,33 @@ async function battlefieldStyleCheck(){
     assert.equal(icons[0].tint?.G ?? 1,1);
     assert(icons[1].tint.R>0.7 && icons[1].tint.G<0.06);
     assert.equal(sounds.at(-1),battlefieldVCue.folder+"/sound.wav");
-    console.log("Battlefield style: white normal skull, red weakpoint skull, independent tiled color and both cues passed.");
+    assert.equal(icons[0].parent.width,144,"compact spacing must preserve the icon size");
+    assert(Math.abs(icons[0].parent.slot.padding.Left+25.2)<0.001);
+    assert(Math.abs(icons[1].parent.slot.padding.Right+25.2)<0.001);
+
+    const duration=()=>visible(openHub()).find(w=>w.name==="VerticalBox" && w.children[0]?.text==="图标显示时间");
+    assert.deepEqual(duration().children[1].children[0].options,["0.5 秒","1 秒","1.5 秒","2 秒","2.5 秒","3 秒"]);
+    assert.equal(duration().children[1].children[0].selected,"2.5 秒");
+    select("图标显示时间","0.5 秒");
+    assert.equal(setting("style-battlefield").rowLifetimeMs,500);
+    advance(500);
+    assert(!icon(),"a 0.5-second icon stayed visible");
+    select("图标显示时间","3 秒");
+    hit();advance(2200);
+    assert(icon(),"a 3-second icon expired at the old 2-second limit");
+    select("图标显示时间","0.5 秒");
+    assert(!icon(),"shortening the duration should hide the old icon immediately");
+
+    const gta=catalog.find(s=>s.id==="gta-crime-closeup");
+    select("风格",gta.name);select("击杀条展示","平铺");
+    assert.equal(duration().children[1].children[0].selected,"2 秒");
+    hit();
+    assert.equal(icon().parent.slot.padding?.Left ?? 0,0,"the other style must keep its own spacing");
+    select("风格",style.name);
+    assert.equal(duration().children[1].children[0].selected,"0.5 秒");
+    select("击杀条展示","累加");
+    assert(!duration(),"tiled duration must be hidden in counter mode");
+    console.log("Battlefield style: tint, tile pitch, cue switching, and per-style duration passed.");
 }
 async function rowCheck(){
     const data=JSON.parse(currentCatalog);

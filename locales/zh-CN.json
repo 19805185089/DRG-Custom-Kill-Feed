@@ -25,6 +25,7 @@
     "listen": "试听",
     "style": "风格",
     "layout": "击杀条展示",
+    "rowDuration": "图标显示时间",
     "row": "平铺",
     "counter": "累加",
     "showCount": "累加计数",

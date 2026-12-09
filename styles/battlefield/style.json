@@ -2,6 +2,8 @@
   "version": 1,
   "name": "战地",
   "windowMs": 3500,
+  "rowSpacing": 65,
+  "rowLifetimeMs": 2500,
   "tiers": [
     {"kills": 1, "file": "01.webpack"}
   ],

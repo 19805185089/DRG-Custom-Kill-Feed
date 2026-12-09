@@ -1,8 +1,8 @@
 import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
-import {waveName,transitionWeight,iconLayout,rowLifetimeMs} from "./feedback.js";
+import {waveName,transitionWeight,iconLayout} from "./feedback.js";
 import {tierForCount} from "./streak.js";
 import {applyWeakpoint} from "./weakpoint.js";
-export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
+export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,getRowLifetime){
     let panel=null,img,label,shown=null,frame=-1,lastCounterTexture=null;
     const textures=new Map(), frameLimit=128;
     const appliedTints=new WeakMap();
@@ -11,7 +11,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
     let row=null,normal=null,rowImages=[],appliedScale=0;
     let counterSlot,rowSlot,appliedAnchorY=null;
     let viewportWidth=0,viewportHeight=0,viewportChecked=-Infinity,rowCapacity=1;
-    function resize(pc,horizontal){
+    function resize(pc,horizontal,rowSpacing){
         const now=Date.now();
         if(now-viewportChecked>=1000){
             viewportChecked=now;
@@ -29,7 +29,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         // UE4SSL only marshals reflected FGeometry fields. Give both modes the same
         // design width so the native ScaleBox fits each to the actual column identically.
         const designWidth=embedded?Math.min(480,viewportWidth||480):0;
-        const layout=iconLayout(getScale(),embedded?Math.max(1,designWidth-8):viewportWidth);
+        const layout=iconLayout(getScale(),embedded?Math.max(1,designWidth-8):viewportWidth,rowSpacing);
         rowCapacity=layout.capacity;
         const offset=getOffsetY();
         const contentHeight=horizontal?layout.side:layout.side*168/144;
@@ -50,11 +50,14 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             for(const slot of [counterSlot,rowSlot])game(slot,"SetAnchors",{Minimum:pivot,Maximum:pivot});
             appliedAnchorY=anchorY;
         }
-        if(layout.side===appliedScale)return;
-        const scale={X:layout.side/144,Y:layout.side/144};
-        game(normal,"SetRenderScale",scale);
-        game(row,"SetRenderScale",scale);
-        appliedScale=layout.side;
+        if(layout.side!==appliedScale){
+            const scale={X:layout.side/144,Y:layout.side/144};
+            game(normal,"SetRenderScale",scale);
+            game(row,"SetRenderScale",scale);
+            appliedScale=layout.side;
+        }
+        // Overlap only the transparent edges so the portrait keeps its square size.
+        return 72*(layout.pitch/layout.side-1);
     }
     function frameKey(tier,index){
         return tier.folder+"/"+String(index).padStart(3,"0")+".png";
@@ -85,14 +88,19 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
         appliedTints.set(image,hex);
     }
     function drawRow(state,now,firstDraw=false){
-        const items=state.hits.filter(hit=>now-hit.at<rowLifetimeMs).slice(-rowCapacity);
+        const items=state.hits.filter(hit=>now-hit.at<state.rowLifetimeMs).slice(-rowCapacity);
         for(let i=0;i<items.length;i++){
             if(!rowImages[i]){
                 const cell=widget(panel,"SizeBox"),pic=widget(panel,"Image");
                 game(cell,"SetWidthOverride",144);game(cell,"SetHeightOverride",144);
-                add(cell,pic);add(row,cell);rowImages.push({cell,img:pic});
+                add(cell,pic);rowImages.push({cell,img:pic,slot:add(row,cell),padding:0});
             }
             const slot=rowImages[i],hit=items[i],tier=hit.tier;
+            if(slot.padding!==state.rowPadding){
+                const padding=state.rowPadding;
+                game(slot.slot,"SetPadding",{Left:padding,Right:padding,Top:0,Bottom:0});
+                slot.padding=padding;
+            }
             tintPortrait(slot.img,tier.tint);
             const index=state.still?tier.ms.length-1:frameIndex(tier.ms,now-hit.at);
             const key=frameKey(tier,index);
@@ -248,7 +256,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             }
             const previous=shown;shown=null;
             const horizontal=getMode()==="row";
-            resize(world,horizontal);
+            const rowPadding=resize(world,horizontal,horizontal?style.rowSpacing:undefined);
             game(normal,"SetVisibility",horizontal?1:3);game(row,"SetVisibility",horizontal?3:1);
             fading=!!(!demo && !horizontal && previous && !previous.demo && previous.styleId===style.id && !previous.horizontal && n>previous.n && tier.kills>previous.tier.kills && usable(lastCounterTexture) && Date.now()<previous.until);
             if(fading){
@@ -258,10 +266,10 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             game(under,"SetVisibility",fading?3:1);game(img,"SetRenderOpacity",fading?0:1);
             const duration=tier.ms.reduce((a,b)=>a+b,0);
             const now=Date.now(),timing=options.timing,hits=options.hits ?? [];
-            const latest=hits[hits.length-1];
+            const latest=hits[hits.length-1],rowLifetimeMs=getRowLifetime();
             const rowIdle=horizontal && options.pinned && (!latest || now-latest.at>=rowLifetimeMs);
             const firstFrame=options.still?tier.ms.length-1:timing?frameIndex(tier.ms,now-timing.start):0;
-            const state={pc:world,tier,n,demo,pinned:!!options.pinned&&!horizontal,styleId:style.id,horizontal};
+            const state={pc:world,tier,n,demo,pinned:!!options.pinned&&!horizontal,styleId:style.id,horizontal,rowPadding,rowLifetimeMs};
             frame=-1;
             if(horizontal){
                 state.still=!!options.still || rowIdle;
@@ -286,7 +294,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY){
             }
             state.start=timing?timing.start:Date.now();
             state.until=horizontal
-                ?Math.min(timing?.until ?? Infinity,(latest?.at ?? now)+rowLifetimeMs)
+                ?(latest?.at ?? now)+rowLifetimeMs
                 :timing?.until ?? state.start+Math.max(900,duration);
             state.checkAt=Date.now()+200;
             shown=rowIdle || (options.still && options.pinned)?null:state;

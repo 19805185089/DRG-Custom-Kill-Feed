@@ -6,6 +6,7 @@ let styles = [], owned = [], active, kills = 0, chain = 0, last = -Infinity, sho
 let playback = null, musicPlayingKey, battlefieldVCue;
 const soundQueue=[], musicQueue=[];
 const mib = 1024 * 1024;
+$("rowDuration").replaceChildren(...rowLifetimeOptions.map(ms=>new Option(tr("secondsValue",ms/1000),String(ms))));
 for(const id of ["volume","musicVolume"]){
   $(id).replaceChildren(...Array.from({length:11},(_,i)=>new Option(i*10+"%",String(i*10))));
   $(id).value="100";
@@ -170,7 +171,7 @@ async function readStyles(map,urls) {
       requireValue(valid,dir+tr("counterDimensions"));
       digits=blobURL(data,"image/png",urls);
     }
-    result.push({id:dir.split("/").filter(Boolean).at(-1)||m.name,name:m.name,windowMs:m.windowMs,audioDefaults:m.audioDefaults,tiers,digits,weakpoint,weakpointTiers,weakpointTint:m.weakpointTint});
+    result.push({id:dir.split("/").filter(Boolean).at(-1)||m.name,name:m.name,windowMs:m.windowMs,audioDefaults:m.audioDefaults,tiers,digits,weakpoint,weakpointTiers,weakpointTint:m.weakpointTint,rowSpacing:m.rowSpacing,rowLifetimeMs:m.rowLifetimeMs});
   }
   return result;
 }
@@ -185,7 +186,7 @@ function drawDigits(n){
   $("combo").setAttribute("aria-label",tr("streak")+n);
 }
 let rowHits=[];
-let layout="counter",rowCapacity=1,showNumbers=true;
+let layout="counter",rowCapacity=1,rowLifetimeMs=defaultRowLifetimeMs,showNumbers=true;
 let maxSeconds=3, playMode=audioDefaults().playMode, limitTimer;
 function stored(key,fallback){
   try{return JSON.parse(localStorage.getItem("custom-kill-feed."+key)) ?? fallback;}catch(_){return fallback;}
@@ -194,7 +195,7 @@ function save(key,value){
   try{localStorage.setItem("custom-kill-feed."+key,JSON.stringify(value));}catch(_){}
 }
 function saveProfile(){
-  if(active)save("style."+active.id,{battlefieldCue:$("battlefieldCue").value,layout,showNumbers,scale:Number($("scale").value),offsetY:Number(offsetInput.value),volume:player.volume,maxSeconds,playMode,enabled:$("enabled").checked,musicVolume:musicPlayer.volume,musicLimit:Number($("musicLimit").value),musicMode:$("musicMode").value,soundDeduplicate:$("soundDeduplicate").checked,musicDeduplicate:$("musicDeduplicate").checked});
+  if(active)save("style."+active.id,{battlefieldCue:$("battlefieldCue").value,layout,rowLifetimeMs,showNumbers,scale:Number($("scale").value),offsetY:Number(offsetInput.value),volume:player.volume,maxSeconds,playMode,enabled:$("enabled").checked,musicVolume:musicPlayer.volume,musicLimit:Number($("musicLimit").value),musicMode:$("musicMode").value,soundDeduplicate:$("soundDeduplicate").checked,musicDeduplicate:$("musicDeduplicate").checked});
 }
 function loadProfile(){
   const p=stored("style."+active.id,{}) || {};
@@ -215,6 +216,7 @@ function loadProfile(){
   let legacyLayout;
   try{legacyLayout=localStorage.getItem("custom-kill-feed.layout");}catch(_){}
   layout=displayMode(p.layout ?? legacyLayout);$("layout").value=layout;
+  rowLifetimeMs=rowLifetime(p.rowLifetimeMs,active.rowLifetimeMs);$("rowDuration").value=String(rowLifetimeMs);
   showNumbers=(p.showNumbers ?? stored("show-count",true))!==false;$("numbers").value=showNumbers?"on":"off";
   applyScale(p.scale ?? stored("scale",150));applyOffset(p.offsetY ?? stored("offset-y",defaultVerticalOffset));
   $("volume").value=volumeStep(Number.isFinite(p.volume)?p.volume*100:100);
@@ -234,8 +236,9 @@ $("enabled").onchange=()=>{
 $("numbers").onchange=()=>{showNumbers=$("numbers").value==="on";saveProfile();applyLayout();};
 function applyScale(value){
   const scale=scalePercent(value);
-  const fit=iconLayout(scale,$("hit").clientWidth);
+  const fit=iconLayout(scale,$("hit").clientWidth,active?.rowSpacing);
   $("hit").style.setProperty("--zoom",String(fit.side/144));
+  $("hit").style.setProperty("--tile-inset",(fit.pitch-fit.side)/2+"px");
   $("scale").value=String(scale);$("scaleLabel").textContent=scale+"%";
   rowCapacity=fit.capacity;
 }
@@ -287,10 +290,19 @@ function applyLayout(){
   $("hit").classList.toggle("rowMode",layout==="row");
   $("hit").classList.toggle("hideNumbers",!showNumbers);
   $("numbersField").hidden=layout==="row";
+  $("rowDurationField").hidden=layout!=="row";
   if(!active)return;
   if(layout!=="row" && chain && shown)drawDigits(chain);
   frameIndex=-1;render(performance.now());
 }
+$("rowDuration").onchange=()=>{
+  const next=rowLifetime(Number($("rowDuration").value)),now=performance.now();
+  const limit=Math.min(rowLifetimeMs,next);
+  rowHits=rowHits.filter(hit=>now-hit.at<limit);
+  rowLifetimeMs=next;
+  saveProfile();
+  render(now);
+};
 $("layout").onchange=()=>{
   layout=displayMode($("layout").value);
   saveProfile();

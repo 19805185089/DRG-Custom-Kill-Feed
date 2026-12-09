@@ -67,11 +67,19 @@ export function displayMode(value) {
     return value === "row" ? "row" : "counter";
 }
 
-export const rowLimit=100, rowLifetimeMs=2000;
+export const rowLimit=100, defaultRowLifetimeMs=2000;
+export const rowLifetimeOptions=[500,1000,1500,2000,2500,3000];
 
-export function iconLayout(percent, width) {
+export function rowLifetime(value, fallback) {
+    if(rowLifetimeOptions.includes(value))return value;
+    return rowLifetimeOptions.includes(fallback) ? fallback : defaultRowLifetimeMs;
+}
+
+export function iconLayout(percent, width, rowSpacing=100) {
+    const spacing=Number.isInteger(rowSpacing) && rowSpacing>=50 && rowSpacing<=100 ? rowSpacing/100 : 1;
     const requested=144*scalePercent(percent)/100;
-    if(!Number.isFinite(width) || width<=0)return {side:requested,capacity:1};
-    const side=Math.min(requested,width);
-    return {side,capacity:Math.max(1,Math.min(rowLimit,Math.floor(width/side)))};
+    const side=Number.isFinite(width) && width>0 ? Math.min(requested,width) : requested;
+    const pitch=side*spacing;
+    const capacity=Number.isFinite(width) && width>0 ? Math.max(1,Math.min(rowLimit,Math.floor(width/pitch))) : 1;
+    return {side,pitch,capacity};
 }

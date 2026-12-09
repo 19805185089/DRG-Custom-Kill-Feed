@@ -5,7 +5,7 @@ import {createHub} from "./hub.js";
 
 import {
     audioDefaults,playbackMode,enqueueAudio,volumeStep,displayMode,scalePercent,
-    verticalOffset,defaultVerticalOffset,rowLimit,rowLifetimeMs,
+    verticalOffset,defaultVerticalOffset,rowLimit,rowLifetime,defaultRowLifetimeMs,
     isBattlefieldCue,hasBattlefieldCue,battlefieldCueMode,battlefieldSound
 } from "./feedback.js";
 import {applyWeakpoint,weakpointMusic,weakpointTracker} from "./weakpoint.js";
@@ -13,7 +13,7 @@ const weakTracker=weakpointTracker(),weakRanks=new Set();
 let weakEnabled=false;
 function clearWeak(){weakTracker.reset();weakRanks.clear();}
 const dir=getGameDirectory()+"/Saved/SaveGames/Mods/Custom Kill Feed";
-let volume=100,layout="counter",scale=150,offsetY=defaultVerticalOffset,showNumbers=true,feedbackRevision=0;
+let volume=100,layout="counter",rowLifetimeMs=defaultRowLifetimeMs,scale=150,offsetY=defaultVerticalOffset,showNumbers=true,feedbackRevision=0;
 let playerRef=null,styles=[],active=null,pc=null,travel=false,lastLookup=0,lastPoll=0,lastHub=0,lastCatalog=0;
 let fingerprint="",lastMessage="",lastReport=0;
 let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
@@ -25,7 +25,7 @@ const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
 const hubPollMs=2500;
 let hubRetryMs=hubPollMs;
-const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers,()=>offsetY);
+const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers,()=>offsetY,()=>rowLifetimeMs);
 const hud=makeHUD(),pageHUD=makeHUD(),chain=counter();
 function readSetting(file, fallback, normalize){
     if(editedSettings.has(file))return fallback;
@@ -53,6 +53,7 @@ function applyProfile(style){
     musicDeduplicate=typeof p.musicDeduplicate==="boolean"?p.musicDeduplicate:defaults.musicDeduplicate;
     volume=volumeStep(p.volume ?? readSetting("volume.json",100,volumeStep));
     layout=displayMode(p.layout ?? readSetting("display.json","counter",displayMode));
+    rowLifetimeMs=rowLifetime(p.rowLifetimeMs,style.rowLifetimeMs);
     scale=scalePercent(p.scale ?? readSetting("size.json",150,scalePercent));
     offsetY=verticalOffset(p.offsetY ?? readSetting("offset-y.json",defaultVerticalOffset,verticalOffset));
     showNumbers=(p.showNumbers ?? readSetting("show-count.json",true,value=>value!==false))!==false;
@@ -62,7 +63,7 @@ function applyProfile(style){
 function profileFile(style){return "style-"+encodeURIComponent(style.id)+".json";}
 function saveProfile(){
     if(!active)return;
-    const file=profileFile(active),values={enabled,...(hasWeakpoint(active)?{weakEnabled}:{}),...(hasBattlefieldCue(active)?{battlefieldCue}:{}),musicVolume,musicSeconds,musicMode,musicDeduplicate,soundDeduplicate,volume,layout,scale,offsetY,showNumbers,maxSeconds,playMode};
+    const file=profileFile(active),values={enabled,...(hasWeakpoint(active)?{weakEnabled}:{}),...(hasBattlefieldCue(active)?{battlefieldCue}:{}),musicVolume,musicSeconds,musicMode,musicDeduplicate,soundDeduplicate,volume,layout,rowLifetimeMs,scale,offsetY,showNumbers,maxSeconds,playMode};
     profiles.set(file,values);saveSetting(file,values);
 }
 function flushSettings(){
@@ -83,6 +84,13 @@ function changeOffsetY(value){offsetY=verticalOffset(value);saveProfile();}
 function changeNumbers(value){showNumbers=value;saveProfile();}
 function changeScale(value){scale=scalePercent(value);saveProfile();}
 function changeLayout(value){layout=displayMode(value);saveProfile();}
+function changeRowLifetime(value){
+    const next=rowLifetime(value),now=Date.now(),limit=Math.min(rowLifetimeMs,next);
+    if(lastHit)lastHit.hits=lastHit.hits.filter(hit=>now-hit.at<limit);
+    demoHits=demoHits.filter(hit=>now-hit.at<limit);
+    rowLifetimeMs=next;
+    saveProfile();
+}
 function musicCommand(folder="",level=0){
     const now=Date.now(),cmd={id:now+"-"+(++musicSerial),at:now,folder,volume:level};
     if(writeFile(dir+"/music-control/command.json",JSON.stringify(cmd))===false)throw Error("Music command could not be written");
@@ -135,7 +143,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.1.0",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.1.0",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,rowLifetimeMs,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -221,7 +229,7 @@ const hub=createHub({
     getMusicVolume:()=>musicVolume,changeMusicVolume,getMusicLimit:()=>musicSeconds,changeMusicLimit,getMusicMode:()=>musicMode,changeMusicMode,
     getSoundDeduplicate:()=>soundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate:()=>musicDeduplicate,changeMusicDeduplicate,
     getVolume:()=>volume,changeVolume,getBattlefieldCue:()=>battlefieldCue,hasBattlefieldVCue:()=>!!battlefieldVCue,changeBattlefieldCue,getLayout:()=>layout,changeLayout,
-    getScale:()=>scale,changeScale,getNumbers:()=>showNumbers,changeNumbers,
+    getRowLifetime:()=>rowLifetimeMs,changeRowLifetime,getScale:()=>scale,changeScale,getNumbers:()=>showNumbers,changeNumbers,
     getOffsetY:()=>offsetY,changeOffsetY,preparePreview,clearPagePreview
 });
 function loadCatalog(){

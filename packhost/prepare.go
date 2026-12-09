@@ -25,6 +25,8 @@ type preparedTier struct {
 }
 type preparedStyle struct {
 	AudioDefaults  json.RawMessage `json:"audioDefaults,omitempty"`
+	RowSpacing     int             `json:"rowSpacing,omitempty"`
+	RowLifetimeMs  int             `json:"rowLifetimeMs,omitempty"`
 	Weakpoint      *preparedTier   `json:"weakpoint,omitempty"`
 	WeakpointTiers []preparedTier  `json:"weakpointTiers,omitempty"`
 	WeakpointTint  string          `json:"weakpointTint,omitempty"`
@@ -214,7 +216,7 @@ func prepare(source, saved string) error {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", id, e))
 			continue
 		}
-		out := preparedStyle{AudioDefaults: s.audioDefaults, WeakpointTint: s.weakpointTint, ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
+		out := preparedStyle{AudioDefaults: s.audioDefaults, RowSpacing: s.rowSpacing, RowLifetimeMs: s.rowLifetimeMs, WeakpointTint: s.weakpointTint, ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
 		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), styleRoots[id])
 		if glyphErr != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", s.id, glyphErr))

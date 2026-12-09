@@ -29,6 +29,8 @@ type tierRef struct {
 }
 type manifest struct {
 	AudioDefaults  json.RawMessage `json:"audioDefaults"`
+	RowSpacing     json.RawMessage `json:"rowSpacing"`
+	RowLifetimeMs  json.RawMessage `json:"rowLifetimeMs"`
 	Version        int
 	Name           string
 	Weakpoint      string
@@ -51,6 +53,8 @@ type style struct {
 	audioDefaults  json.RawMessage
 	id, name       string
 	window         time.Duration
+	rowSpacing     int
+	rowLifetimeMs  int
 	weakpointPath  string
 	weakpointTint  string
 	weakpointTiers []tierRef
@@ -283,6 +287,8 @@ func loadOverlay(dir, override, cache string) (style, error) {
 	}
 	s.weakpointTiers, s.weakpointError = parseWeakpointTiers(m.WeakpointTiers)
 	_ = json.Unmarshal(m.WeakpointTint, &s.weakpointTint)
+	_ = json.Unmarshal(m.RowSpacing, &s.rowSpacing)
+	_ = json.Unmarshal(m.RowLifetimeMs, &s.rowLifetimeMs)
 	for i := range s.weakpointTiers {
 		s.weakpointTiers[i].File = locate(s.weakpointTiers[i].File)
 	}

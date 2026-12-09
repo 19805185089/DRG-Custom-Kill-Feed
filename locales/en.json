@@ -25,6 +25,7 @@
     "listen": "Play sound",
     "style": "Style",
     "layout": "Kill feed layout",
+    "rowDuration": "Tiled icon duration",
     "row": "Row",
     "counter": "Counter",
     "showCount": "Streak count",

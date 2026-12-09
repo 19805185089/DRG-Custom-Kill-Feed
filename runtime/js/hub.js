@@ -1,9 +1,9 @@
 import {tr,verticalOffsetLabel} from "./locale.js";
 import {userWidget,usable,game,field,instance,adapter,widget,add,identity,budget} from "./unreal.js";
-import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,hasBattlefieldCue} from "./feedback.js";
+import {defaultVerticalOffset,minVerticalOffset,maxVerticalOffset,hasBattlefieldCue,rowLifetimeOptions} from "./feedback.js";
 import {hasWeakpoint} from "./streak.js";
 import {weakpointMusic} from "./weakpoint.js";
-export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getBattlefieldCue,hasBattlefieldVCue,changeBattlefieldCue,getLayout,changeLayout,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
+export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnabled,changeEnabled,getLimit,changeLimit,getMode,changeMode,getMusicVolume,changeMusicVolume,getMusicLimit,changeMusicLimit,getMusicMode,changeMusicMode,getSoundDeduplicate,changeSoundDeduplicate,getMusicDeduplicate,changeMusicDeduplicate,getVolume,changeVolume,getBattlefieldCue,hasBattlefieldVCue,changeBattlefieldCue,getLayout,changeLayout,getRowLifetime,changeRowLifetime,getScale,changeScale,getNumbers,changeNumbers,getOffsetY,changeOffsetY,preparePreview,clearPagePreview}){
     let hostId="",menuId="",unifiedMenuId="",mod=null,page=null,bindings=[],generation=0,column=null;
     // The game's timer dispatcher can stop the active interval if a callback adds another timer.
     // Keep menu work in JS and drain it on the existing game poll, outside the button delegate.
@@ -157,17 +157,23 @@ export function createHub({getWeak,changeWeak,getStyles,getActive,choose,getEnab
         }
         // Include the folder ID if two imported packs have the same display name.
         const styleOptions=styles.map(s=>[s.id,duplicates.has(s.name)?s.name+" ("+s.id+")":s.name]);
-        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style",()=>{for(const sync of syncControls)sync();syncNumbers();syncAudio();});
+        dropdown(tr("style"),styleOptions,()=>getActive() && getActive().id,choose,"style",()=>{for(const sync of syncControls)sync();syncLayout();syncAudio();});
 
         if(styles.some(hasWeakpoint)){
             const weakLine=dropdown(tr("weakpoint"),[[false,tr("weakOff")],[true,tr("weakOn")]],getWeak,changeWeak,"visual");
             const syncWeak=()=>game(weakLine,"SetVisibility",hasWeakpoint(getActive())?0:1);
             syncControls.push(syncWeak);syncWeak();
         }
-        const syncNumbers=()=>game(numbersLine,"SetVisibility",getLayout()==="row"?1:0);
-        dropdown(tr("layout"),[["row",tr("row")],["counter",tr("counter")]],getLayout,changeLayout,"visual",syncNumbers);
+        const syncLayout=()=>{
+            const tiled=getLayout()==="row";
+            game(numbersLine,"SetVisibility",tiled?1:0);
+            game(durationLine,"SetVisibility",tiled?0:1);
+        };
+        dropdown(tr("layout"),[["row",tr("row")],["counter",tr("counter")]],getLayout,changeLayout,"visual",syncLayout);
         const numbersLine=dropdown(tr("showCount"),[[true,tr("show")],[false,tr("hide")]],getNumbers,changeNumbers,"visual");
-        syncNumbers();
+        const durations=rowLifetimeOptions.map(ms=>[ms,tr("secondsValue",ms/1000)]);
+        const durationLine=dropdown(tr("rowDuration"),durations,getRowLifetime,changeRowLifetime,"visual");
+        syncLayout();
         slider(tr("scale"),50,250,getScale,changeScale);
         slider(tr("offset"),minVerticalOffset,maxVerticalOffset,getOffsetY,changeOffsetY,
             value=>verticalOffsetLabel(value,defaultVerticalOffset));
