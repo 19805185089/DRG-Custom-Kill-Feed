@@ -16,7 +16,7 @@ const dir=getGameDirectory()+"/Saved/SaveGames/Mods/Custom Kill Feed";
 let volume=100,layout="counter",rowLifetimeMs=defaultRowLifetimeMs,scale=150,offsetY=defaultVerticalOffset,showNumbers=true,feedbackRevision=0;
 let playerRef=null,styles=[],active=null,pc=null,travel=false,lastLookup=0,lastPoll=0,lastHub=0,lastCatalog=0;
 let fingerprint="",lastMessage="",lastReport=0;
-let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,musicSerial=0;
+let enabled=true,maxSeconds=3,playMode=audioDefaults().playMode,musicMode="finish",musicSeconds=3,musicVolume=100,audioSerial=0;
 const playing={sound:null,music:null};
 const waiting={sound:[],music:[]};
 let soundDeduplicate=false,musicDeduplicate=false,battlefieldCue="original",battlefieldVCue=null;
@@ -25,7 +25,7 @@ const pendingSettings=new Map(),editedSettings=new Set();
 const stages={lookup:lookupAPI()};
 const hubPollMs=2500;
 let hubRetryMs=hubPollMs;
-const makeHUD=()=>createHUD(dir,()=>volume,()=>layout,()=>scale,()=>showNumbers,()=>offsetY,()=>rowLifetimeMs);
+const makeHUD=()=>createHUD(dir,()=>layout,()=>scale,()=>showNumbers,()=>offsetY,()=>rowLifetimeMs);
 const hud=makeHUD(),pageHUD=makeHUD(),chain=counter();
 function readSetting(file, fallback, normalize){
     if(editedSettings.has(file))return fallback;
@@ -91,14 +91,14 @@ function changeRowLifetime(value){
     rowLifetimeMs=next;
     saveProfile();
 }
-function musicCommand(folder="",level=0){
-    const now=Date.now(),cmd={id:now+"-"+(++musicSerial),at:now,folder,volume:level};
-    if(writeFile(dir+"/music-control/command.json",JSON.stringify(cmd))===false)throw Error("Music command could not be written");
+function audioCommand(track,folder="",level=0){
+    const now=Date.now(),cmd={id:now+"-"+(++audioSerial),at:now,folder,volume:level};
+    const file=track==="music"?"command.json":"sound.json";
+    if(writeFile(dir+"/music-control/"+file,JSON.stringify(cmd))===false)throw Error(track+" command could not be written");
 }
 function stopTrack(track){
     if(!playing[track])return;
-    if(track==="music")musicCommand();
-    else if(typeof stopSound==="function")stopSound();
+    audioCommand(track);
     playing[track]=null;
 }
 function clearAudioQueue(track){waiting[track].length=0;}
@@ -143,7 +143,7 @@ function report(message){
     if(message===lastMessage && now-lastReport<30000)return;
     lastMessage=message;lastReport=now;
     print("[Custom Kill Feed] "+message);
-    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.1.0",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,rowLifetimeMs,scale,offsetY,showNumbers,stages}));}catch(_){}
+    try{writeFile(dir+"/runtime.json",JSON.stringify({version:"1.1.1",message,time:now,active:active&&active.id,enabled,maxSeconds,playMode,musicSeconds,musicMode,musicVolume,volume,layout,rowLifetimeMs,scale,offsetY,showNumbers,stages}));}catch(_){}
 }
 function choose(id){
     const picked=styles.find(s=>s.id===id);if(!picked)return;
@@ -159,8 +159,9 @@ function choose(id){
 function startTrack(track,{tier,diagnostic,key}){
     const music=track==="music",level=music?musicVolume:volume;
     try{
-        if(music){musicCommand(tier.musicFolder||tier.folder,level);stages[diagnostic]="Submitted: "+tier.folder;}
-        else stages[diagnostic]=hud.preview(tier);
+        const folder=(music?tier.musicFolder:tier.soundFolder)||tier.folder;
+        audioCommand(track,folder,level);
+        stages[diagnostic]="Submitted: "+folder;
         playing[track]={start:Date.now(),duration:(music?tier.musicMs:tier.soundMs)||Infinity,key};
     }catch(e){stage(diagnostic,"Sound failed: "+String(e));}
 }
@@ -237,6 +238,7 @@ function loadCatalog(){
     if(!raw){stage("assets","Waiting for asset preparation");return;}
     if(raw===fingerprint)return;
     const data=JSON.parse(raw);
+    if(data.audioProtocol!==1){stage("assets","Waiting for updated asset preparation");return;}
     if(!Array.isArray(data.styles)||!data.styles.length){report("No valid styles: "+JSON.stringify(data.warnings));return;}
     const refreshing=!!fingerprint;
     const id=active ? active.id : readSetting("selected.json",null,value=>value);

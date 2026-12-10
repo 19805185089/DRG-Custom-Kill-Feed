@@ -12,7 +12,7 @@ const catalogText=fs.readFileSync(path.join(saved,"catalog.json"),"utf8");
 const catalog=JSON.parse(catalogText).styles;
 const battlefieldCueKey="c34a39340803fe8a491d635dfafae10bb31a0abf15a56337296fa84154dd6314.wav";
 const style=id=>{const value=catalog.find(x=>x.id===id);assert(value,id);return value;};
-const panels=[],sounds=[],bindings=new Map(),store=new Map(),nativeTimers=[],mapEvents=[];
+const panels=[],sounds=[],levels=[],bindings=new Map(),store=new Map(),nativeTimers=[],mapEvents=[];
 let now=5000,uid=1,onPre,onPost,registered=0,catalogReady=false,inCave=false;
 let runningTimer=null,nestedTimers=0,stops=0;
 let currentCatalog=catalogText;
@@ -165,8 +165,15 @@ function lookup(name){
 const context=vm.createContext({
     Date:{now:()=>now},print:()=>{},getGameDirectory:()=>"/game/FSD",
     readFile:p=>p===saveDir+"catalog.json"?(catalogReady?currentCatalog:null):store.get(p)||null,
-    writeFile:(p,v)=>{assert(p.startsWith(saveDir));store.set(p,v);return true;},
-    stopSound:()=>{stops++;return true;},playSoundFile:file=>{sounds.push(assetPath(file));return true;},
+    writeFile:(p,v)=>{
+        assert(p.startsWith(saveDir));
+        if(p===saveDir+"music-control/sound.json"){
+            const {folder,volume}=JSON.parse(v);
+            if(folder){sounds.push(assetPath(saveDir+folder+"/sound.wav"));levels.push(volume);}
+            else stops++;
+        }
+        store.set(p,v);return true;
+    },
     setInterval:(fn,ms)=>registerTimer(fn,Math.max(10,ms),true),
     setTimeout:(fn,ms)=>registerTimer(fn,Math.max(0,ms),false),
     RegisterLoadMapPreHook:fn=>{onPre=fn;return 1;},RegisterLoadMapPostHook:fn=>{onPost=fn;return 2;},
@@ -252,7 +259,7 @@ function selectFromPage(page,title,label,runTimers=true){
             :amount/100;
         bindings.get(slider.GetAddress())(slider,[fraction]);
     }
-    if(runTimers)flush();
+    if(runTimers)advance(title.endsWith("音量")?225:25);
 }
 function visible(w,opacity=1,result=[]){
     if(w.visibility===1 || w.visibility===2)return result;
@@ -287,7 +294,8 @@ function verifyKill(kills,theme,number,volume,layout,transientFailure,textCounte
     const tier=theme.tiers.filter(t=>t.kills<=number).at(-1);
     if(volume){
         assert.equal(sounds.length,before+1,"only the real kill should sound");
-        assert.equal(sounds.at(-1),tier.folder+(volume===100?"/sound.wav":"/sound-"+volume+".wav"));
+        assert.equal(sounds.at(-1),tier.folder+"/sound.wav");
+        assert.equal(levels.at(-1),volume);
     }else assert.equal(sounds.length,before,"muted real kill played audio");
     if(transientFailure){
         assert.equal(failedPortraits,failedBefore+1,"test did not reach the transient "+transientFailure+" failure");
@@ -338,7 +346,7 @@ function checkEmbeddedPreview(gray){
     const groups=visible(page).filter(w=>w.name==="VerticalBox" && w.children[0]?.name==="TextBlock" && w.children[1]?.name==="SizeBox");
     assert.deepEqual(groups.map(g=>g.children[0].text),["风格",...((catalog[0].weakpoint || catalog[0].weakpointTiers?.length)?["弱点击杀效果"]:[]),"击杀条展示","累加计数","图标大小","图标垂直位置",...(catalog[0].tiers.some(t=>t.soundKey===battlefieldCueKey)?["战地系短音"]:[]),"短提示音音量","短提示音最长播放时间","短提示音连续击杀策略"]);
     for(const group of groups){
-        const slider=["图标大小","图标垂直位置"].includes(group.children[0].text);
+        const slider=["图标大小","图标垂直位置","短提示音音量","背景音乐音量"].includes(group.children[0].text);
         assert(visible(group.children[1]).some(w=>w.name===(slider?"Slider":"ComboBoxString")));
         assert(group.children[0].slot.padding.Bottom>=8,"label must have a separate row and gap before its control");
         assert(group.slot.padding.Bottom>group.children[0].slot.padding.Bottom,"leave more space between settings");
@@ -372,7 +380,8 @@ function checkEmbeddedPreview(gray){
         verifyVisible(gray,count,"counter",false,previewNodes(page));
         const tier=gray.tiers.filter(t=>t.kills<=count).at(-1);
         assert.equal(sounds.length,before+1,"each simulated kill should play exactly once");
-        assert.equal(sounds.at(-1),tier.folder+"/sound-50.wav");
+        assert.equal(sounds.at(-1),tier.folder+"/sound.wav");
+        assert.equal(levels.at(-1),50);
     }
     assert.equal(local().stats.props.TotalKills,realTotal,"simulated kills changed real stats");
     select("击杀条展示","平铺");
@@ -544,7 +553,8 @@ async function run(){
             click("模拟击杀");advance(175);
             verifyVisible(theme,n,"counter",false,previewNodes(replacement));
             const tier=theme.tiers[Math.min(n,top)-1];
-            assert.equal(sounds.at(-1),tier.folder+"/sound-50.wav");
+            assert.equal(sounds.at(-1),tier.folder+"/sound.wav");
+            assert.equal(levels.at(-1),50);
         }
     }
     console.log("Hub passed: style selection, tier playback, audio, hot settings, map travel and independent HUDs.");
@@ -645,7 +655,7 @@ async function menuCompatCheck(){
         assert.equal(setting("style-"+theme.id).volume,70);
         local().stats.props.TotalKills++;
         advance(150);
-        assert.match(sounds.at(-1),/sound-70[.]wav$/);
+        assert.equal(levels.at(-1),70);
     }
     assert.equal(nestedTimers,0);
     console.log("Menu compatibility:",menuMode,"mission visuals/audio and existing settings passed.");
@@ -715,9 +725,13 @@ async function layerCheck(){
     const hit=()=>{local().stats.props.TotalKills++;advance(150);};
     const musicVisible=()=>visible(openHub()).some(w=>w.text==="背景音乐连续击杀策略");
     assert(musicVisible());
-    select("背景音乐音量","80%");
-    assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicVolume,80);
-    assert.equal(command().volume,80,"volume dropdown did not preview its selected level");
+    select("背景音乐音量","77%",false);advance(75);
+    assert.equal(store.get(saveDir+"music-control/command.json"),undefined,"dragging previewed before settling");
+    select("背景音乐音量","83%",false);advance(199);
+    assert.equal(store.get(saveDir+"music-control/command.json"),undefined,"a superseded volume was previewed");
+    assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicVolume,83);
+    assert(visible(openHub()).some(w=>w.text==="83%"),"slider did not update its percentage");
+    assert.equal(command().volume,83,"volume slider did not preview its final level");
     advance(9100);
     hit();const first=command().id;
     hit();assert.equal(sounds.length,2,"built-in short cue should restart on the next kill");assert.equal(command().id,first);
@@ -729,6 +743,7 @@ async function layerCheck(){
     select("风格",legacy.name);assert(!musicVisible());
     select("风格",layered.name);assert(musicVisible());
     assert.equal(JSON.parse(store.get(saveDir+"style-"+layered.id+".json")).musicSeconds,1);
+    assert(visible(openHub()).some(w=>w.text==="83%"),"style switch did not restore the saved volume");
     console.log("Audio layers: independent admission, cutoff, style persistence and legacy-only UI passed.");
 }
 async function queueCheck(deduplicate=false){
@@ -874,8 +889,9 @@ async function battlefieldCueCheck(){
         hit();
         assert.equal(sounds.at(-1),alternate.folder+"/sound.wav");
         assert(portraitFiles(rendered()).some(file=>style.tiers.some(tier=>file.startsWith(tier.folder+"/"))));
-        select("短提示音音量","40%");
-        assert.equal(sounds.at(-1),alternate.folder+"/sound-40.wav");
+        select("短提示音音量","37%");
+        assert.equal(sounds.at(-1),alternate.folder+"/sound.wav");
+        assert.equal(levels.at(-1),37);
         select("风格",other.name);select("风格",style.name);
         assert.equal(row().children[1].children[0].selected,"战地 5");
         assert.equal(setting("style-"+style.id).battlefieldCue,"bfv");

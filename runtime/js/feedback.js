@@ -24,7 +24,7 @@ export function audioDefaults(config = {}) {
 }
 
 export function volumeStep(value) {
-    return typeof value==="number" && Number.isFinite(value) ? Math.max(0,Math.min(100,10*Math.round(value/10))) : 100;
+    return Number.isFinite(value)?Math.max(0,Math.min(100,Math.round(value))):100;
 }
 export function scalePercent(value) {
     return typeof value==="number" && Number.isFinite(value)
@@ -34,10 +34,6 @@ export const defaultVerticalOffset=10, minVerticalOffset=-30, maxVerticalOffset=
 export function verticalOffset(value) {
     if(!Number.isFinite(value))return defaultVerticalOffset;
     return Math.max(minVerticalOffset,Math.min(maxVerticalOffset,Math.round(value)));
-}
-export function waveName(value) {
-    const n=volumeStep(value);
-    return n===0 ? null : n===100 ? "sound.wav" : "sound-"+n+".wav";
 }
 // The catalog uses filenames and the browser uses bare digests for the same PCM cue.
 const battlefieldCueKey="c34a39340803fe8a491d635dfafae10bb31a0abf15a56337296fa84154dd6314";

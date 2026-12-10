@@ -19,7 +19,7 @@ import (
 var user = syscall.NewLazyDLL("user32.dll")
 var gdi = syscall.NewLazyDLL("gdi32.dll")
 var kernel = syscall.NewLazyDLL("kernel32.dll")
-var sound = syscall.NewLazyDLL("winmm.dll").NewProc("PlaySoundW")
+var sound = winmm.NewProc("PlaySoundW")
 var register = user.NewProc("RegisterClassExW")
 var create = user.NewProc("CreateWindowExW")
 var defProc = user.NewProc("DefWindowProcW")

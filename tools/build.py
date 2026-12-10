@@ -20,7 +20,7 @@ from compact_styles import compact_styles
 
 dist = root/"dist"
 dist.mkdir(exist_ok=True)
-version = "1.1.0"
+version = "1.1.1"
 release = f"Custom-Kill-Feed-MintCat-{version}.zip"
 extended_release = f"Custom-Kill-Feed-MintCat-Full-{version}.zip"
 overlay = f"Custom-Kill-Feed-Styles-{version}.zip"

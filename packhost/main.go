@@ -79,7 +79,7 @@ func execute() error {
 		if err := prepare(root, os.Args[2]); err != nil {
 			return err
 		}
-		return serveMusic(os.Args[2], started)
+		return serveAudio(os.Args[2], started)
 	}
 	check := os.Args[1] == "check"
 	if !check && os.Args[1] != "run" {

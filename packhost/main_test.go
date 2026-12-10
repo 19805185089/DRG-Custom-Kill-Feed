@@ -3,10 +3,8 @@ package main
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -248,7 +246,7 @@ func TestHighResolutionFrames(t *testing.T) {
 	}
 }
 
-func TestWarmCacheRepairsMissingSwitchTargets(t *testing.T) {
+func TestWarmCacheRepairsMissingMedia(t *testing.T) {
 	source := t.TempDir()
 	makeTestStyle(t, source)
 	root := t.TempDir()
@@ -261,14 +259,12 @@ func TestWarmCacheRepairsMissingSwitchTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root, initial.Folder)
-	half, err := os.ReadFile(filepath.Join(dir, "sound-50.wav"))
+	sound := filepath.Join(dir, "sound.wav")
+	originalSound, err := os.ReadFile(sound)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(filepath.Join(dir, "sound-50.wav")); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(dir, "sound-80.wav"), []byte("truncated"), 0644); err != nil {
+	if err = os.WriteFile(sound, []byte("truncated"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.Remove(filepath.Join(dir, "001.png")); err != nil {
@@ -278,13 +274,9 @@ func TestWarmCacheRepairsMissingSwitchTargets(t *testing.T) {
 	if err != nil || repaired.Folder != initial.Folder {
 		t.Fatal(repaired, err)
 	}
-	actual, err := os.ReadFile(filepath.Join(dir, "sound-50.wav"))
-	if err != nil || !bytes.Equal(half, actual) {
-		t.Fatal("missing or incorrect 50% cue", err)
-	}
-	other, err := os.ReadFile(filepath.Join(dir, "sound-80.wav"))
-	if err != nil || waveDurationMs(other) == 0 {
-		t.Fatal("invalid 80% cue", err)
+	actual, err := os.ReadFile(sound)
+	if err != nil || !bytes.Equal(originalSound, actual) {
+		t.Fatal("truncated cue was not repaired", err)
 	}
 	if _, err = os.Stat(filepath.Join(dir, "001.png")); err != nil {
 		t.Fatal(err)
@@ -432,34 +424,27 @@ func TestWarmCacheSkipsDecodeAndPreservesValidation(t *testing.T) {
 	}
 }
 
-func TestVolumeFilesBufferReuseMatchesIndependentScaling(t *testing.T) {
+func TestPlaybackVolumeScalesOnlyPCMSamples(t *testing.T) {
 	wav, err := os.ReadFile("../styles/big-dog/01.wav")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err = volumeFiles(dir, "sound", wav); err != nil {
-		t.Fatal(err)
+	original, ok := parsePCM16(wav)
+	if !ok {
+		t.Fatal("invalid WAV fixture")
 	}
-	for step := 10; step < 100; step += 10 {
-		expected := bytes.Clone(wav)
-		for i := 12; i+8 <= len(expected); {
-			size := int(binary.LittleEndian.Uint32(expected[i+4:]))
-			start := i + 8
-			if string(expected[i:i+4]) == "data" {
-				for j := start; j+1 < start+size; j += 2 {
-					sample := int(int16(binary.LittleEndian.Uint16(wav[j:])))
-					binary.LittleEndian.PutUint16(expected[j:], uint16(int16(sample*step/100)))
-				}
+	for step := 0; step <= 100; step++ {
+		data := bytes.Clone(wav)
+		got, _ := parsePCM16(data)
+		scalePCM16(got.samples, step)
+		if waveDurationMs(data) != waveDurationMs(wav) {
+			t.Fatalf("%d%% playback changed WAV metadata", step)
+		}
+		for i := 0; i < len(got.samples); i += 2 {
+			want := int16(binary.LittleEndian.Uint16(original.samples[i:]))
+			if int16(binary.LittleEndian.Uint16(got.samples[i:])) != int16(int(want)*step/100) {
+				t.Fatalf("%d%% playback changed sample %d incorrectly", step, i/2)
 			}
-			i = start + size + size%2
-		}
-		got, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if sha256.Sum256(got) != sha256.Sum256(expected) {
-			t.Fatalf("sound-%d.wav hash mismatch", step)
 		}
 	}
 }

@@ -17,12 +17,19 @@ async function scenario(nextMode){
     let controller=rig,gameplayPC=rig,pawnPC=rig,timer,pre,post,hubArgs,now=10000,badRender=false,fieldError=false,readOnly=false,badAudio=false;
     local.PlayerController=rig;
     const mapEvents=[];let busyHub=false;
-    const stored=new Map(),frames=[],sounds=[],scan=[],tiers=[{kills:1,soundMs:120},{kills:5,soundMs:120}];
+    const stored=new Map(),frames=[],sounds=[],scan=[],tiers=[{kills:1,soundMs:120,folder:"1"},{kills:5,soundMs:120,folder:"5"}];
     const style={id:"test",name:"Test",tiers,windowMs:3500};
     const context=vm.createContext({
         console,Date:{now:()=>now},getGameDirectory:()=>"/game/FSD",
-        readFile:file=>file.endsWith("/catalog.json")?JSON.stringify({styles:[style]}):stored.get(file)||null,
-        writeFile:(file,v)=>{if(readOnly && file.endsWith("/style-test.json"))return false;stored.set(file,v);return true;},print(){},
+        readFile:file=>file.endsWith("/catalog.json")?JSON.stringify({audioProtocol:1,styles:[style]}):stored.get(file)||null,
+        writeFile:(file,v)=>{
+            if(readOnly && file.endsWith("/style-test.json"))return false;
+            if(file.endsWith("/sound.json")){
+                if(badAudio)return false;
+                const {folder}=JSON.parse(v);if(folder)sounds.push(Number(folder));
+            }
+            stored.set(file,v);return true;
+        },print(){},
         RegisterLoadMapPreHook:fn=>{pre=fn;return 1;},RegisterLoadMapPostHook:fn=>{post=fn;return 2;},setInterval:fn=>{timer=fn;},
         FindAllInstancesOfClass(name){scan.push(name);return name==="GameEngine"?[engine]:[];},
         StaticFindObject:obj,GetProperty(o,key){if(fieldError && key==="TotalKills")throw Error("delayed replication");return o[key];},
@@ -34,9 +41,9 @@ async function scenario(nextMode){
             if(fn==="GetPlayerState" && o.GetName()==="pawn")return pawnPC.PlayerState;
             throw Error("Unexpected method "+fn);
         },
-        makeHUD:(_dir,_volume,layout)=>({
+        makeHUD:(_dir,layout)=>({
             show(pc,t,n){if(badRender)throw Error("test HUD failure");frames.push({pc,t:t.kills,n,layout:layout()});return {start:now,until:now+900};},
-            tick(){},preview(t){if(badAudio)throw Error("test WAV failure");sounds.push(t.kills);return "Submitted";},reset(){},hide(){}
+            tick(){},reset(){},hide(){}
         }),
         makeHub:options=>{hubArgs=options;return {flush(){},rebuild(){},ensure(){
             if(busyHub){busyHub=false;now+=400;stats.TotalKills++;}

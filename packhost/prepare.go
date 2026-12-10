@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,26 +38,54 @@ type preparedStyle struct {
 	Tiers          []preparedTier  `json:"tiers"`
 }
 
-func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool {
-	if wavSize > 0 {
-		if !cachedFile(filepath.Join(dir, "sound.wav"), wavSize) {
-			return false
+const (
+	audioProtocol   = 1
+	audioControlDir = "music-control"
+	catalogFileName = "catalog.json"
+)
+
+type preparedCatalog struct {
+	Styles         []preparedStyle `json:"styles"`
+	Warnings       []string        `json:"warnings"`
+	BattlefieldCue *preparedTier   `json:"battlefieldVCue,omitempty"`
+	AudioProtocol  int             `json:"audioProtocol"`
+}
+
+func readPreparedCatalog(path string) (preparedCatalog, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return preparedCatalog{}, err
+	}
+	var catalog preparedCatalog
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		return preparedCatalog{}, err
+	}
+	return catalog, nil
+}
+
+func (c preparedCatalog) eachTier(visit func(preparedTier)) {
+	for _, style := range c.Styles {
+		for _, tier := range style.Tiers {
+			visit(tier)
 		}
-		for step := 10; step < 100; step += 10 {
-			if !cachedFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)), wavSize) {
-				return false
-			}
+		if style.Weakpoint != nil {
+			visit(*style.Weakpoint)
+		}
+		for _, tier := range style.WeakpointTiers {
+			visit(tier)
 		}
 	}
-	if musicSize > 0 {
-		if !cachedFile(filepath.Join(dir, "music.wav"), musicSize) {
-			return false
-		}
-		for step := 10; step < 100; step += 10 {
-			if !cachedFile(filepath.Join(dir, fmt.Sprintf("music-%d.wav", step)), musicSize) {
-				return false
-			}
-		}
+	if c.BattlefieldCue != nil {
+		visit(*c.BattlefieldCue)
+	}
+}
+
+func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool {
+	if wavSize > 0 && !cachedFile(filepath.Join(dir, "sound.wav"), wavSize) {
+		return false
+	}
+	if musicSize > 0 && !cachedFile(filepath.Join(dir, "music.wav"), musicSize) {
+		return false
 	}
 	for i := 0; i < frameCount; i++ {
 		if !cachedFile(filepath.Join(dir, fmt.Sprintf("%03d.png", i)), -1) {
@@ -116,8 +145,7 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 		}
 		return prepareTier(root, reloaded)
 	}
-	var err error
-	if err = os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
 		return p, err
 	}
 	tmp, err := os.MkdirTemp(filepath.Dir(dir), "build-")
@@ -143,9 +171,6 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 		if err = os.WriteFile(filepath.Join(tmp, "music.wav"), t.music, 0644); err != nil {
 			return p, err
 		}
-		if err = volumeFiles(tmp, "music", t.music); err != nil {
-			return p, err
-		}
 	}
 	if waveSize > 0 {
 		wav, err := os.ReadFile(t.wave)
@@ -153,9 +178,6 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 			return p, err
 		}
 		if err = os.WriteFile(filepath.Join(tmp, "sound.wav"), wav, 0644); err != nil {
-			return p, err
-		}
-		if err = volumeFiles(tmp, "sound", wav); err != nil {
 			return p, err
 		}
 	}
@@ -282,11 +304,15 @@ func prepare(source, saved string) error {
 	if err != nil {
 		warnings = append(warnings, fmt.Sprintf("Battlefield V cue: %v", err))
 	}
-	b, e := json.Marshal(struct {
-		Styles          []preparedStyle `json:"styles"`
-		Warnings        []string        `json:"warnings"`
-		BattlefieldVCue *preparedTier   `json:"battlefieldVCue,omitempty"`
-	}{result, warnings, battlefieldVCue})
+	if err := os.MkdirAll(filepath.Join(root, audioControlDir), 0755); err != nil {
+		return err
+	}
+	catalog := preparedCatalog{
+		Styles: result, Warnings: warnings, BattlefieldCue: battlefieldVCue, AudioProtocol: audioProtocol,
+	}
+	catalogPath := filepath.Join(root, catalogFileName)
+	previous, _ := readPreparedCatalog(catalogPath)
+	b, e := json.Marshal(catalog)
 	if e != nil {
 		return e
 	}
@@ -303,5 +329,13 @@ func prepare(source, saved string) error {
 	if closed != nil {
 		return closed
 	}
-	return os.Rename(tmp.Name(), filepath.Join(root, "catalog.json"))
+	if err := os.Rename(tmp.Name(), catalogPath); err != nil {
+		return err
+	}
+	if len(catalog.Styles) > 0 && len(catalog.Warnings) == 0 {
+		if err := cleanPreparedCache(root, catalog, previous); err != nil {
+			log.Printf("Clean old cache (will retry): %v", err)
+		}
+	}
+	return nil
 }

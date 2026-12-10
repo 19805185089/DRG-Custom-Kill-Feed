@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,44 +92,6 @@ func readMember(files map[string]*zip.File, name string) ([]byte, error) {
 	}
 	defer r.Close()
 	return io.ReadAll(io.LimitReader(r, 32<<20))
-}
-
-func waveDurationMs(b []byte) int {
-	if len(b) < 12 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
-		return 0
-	}
-	end := int64(binary.LittleEndian.Uint32(b[4:8])) + 8
-	if end != int64(len(b)) {
-		return 0
-	}
-	channels, rate, data := 0, 0, 0
-	for pos := 12; pos+8 <= len(b); {
-		n := int(binary.LittleEndian.Uint32(b[pos+4 : pos+8]))
-		key := string(b[pos : pos+4])
-		pos += 8
-		if n > len(b)-pos {
-			return 0
-		}
-		if key == "fmt " {
-			if n < 16 || binary.LittleEndian.Uint16(b[pos:]) != 1 || binary.LittleEndian.Uint16(b[pos+14:]) != 16 {
-				return 0
-			}
-			channels = int(binary.LittleEndian.Uint16(b[pos+2:]))
-			rate = int(binary.LittleEndian.Uint32(b[pos+4:]))
-		}
-		if key == "data" {
-			data = n
-		}
-		pos += n + (n % 2)
-	}
-	if !(channels >= 1 && channels <= 2 && rate >= 8000 && rate <= 48000 && data > 0 && data%(channels*2) == 0 && data <= rate*channels*2*20) {
-		return 0
-	}
-	return (data*1000 + rate*channels*2 - 1) / (rate * channels * 2)
-}
-
-func loadTier(path, cache string, kills int, optional bool) (tier, error) {
-	return loadTierForPrepare(path, cache, kills, optional, "")
 }
 
 func loadTierForPrepare(path, cache string, kills int, optional bool, prepareRoot string) (tier, error) {
@@ -282,10 +243,10 @@ func loadTierForPrepare(path, cache string, kills int, optional bool, prepareRoo
 	return t, nil
 }
 
-func loadStyle(dir, cache string) (style, error) { return loadOverlay(dir, "", cache) }
-func loadOverlay(dir, override, cache string) (style, error) {
-	return loadOverlayForPrepare(dir, override, cache, "")
+func loadStyle(dir, cache string) (style, error) {
+	return loadOverlayForPrepare(dir, "", cache, "")
 }
+
 func loadOverlayForPrepare(dir, override, cache, prepareRoot string) (style, error) {
 	locate := func(name string) string {
 		if override != "" {

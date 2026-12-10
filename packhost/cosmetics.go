@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
 	"image"
 	"image/draw"
@@ -13,10 +12,6 @@ import (
 )
 
 // A style's optional counter.png is eleven equal cells in 0123456789× order.
-func prepareCounter(root, source string, styleRoots ...string) (string, error) {
-	return prepareCounterCached(nil, root, source, styleRoots...)
-}
-
 func prepareCounterCached(cache map[string]string, root, source string, styleRoots ...string) (string, error) {
 	path := filepath.Join(source, "default-counter.png")
 	for _, dir := range styleRoots {
@@ -56,9 +51,7 @@ func prepareCounterCached(cache map[string]string, root, source string, styleRoo
 		}
 	}
 	if ready {
-		if cache != nil {
-			cache[path] = rel
-		}
+		cache[path] = rel
 		return rel, nil
 	}
 	atlas, err := png.Decode(bytes.NewReader(data))
@@ -92,33 +85,6 @@ func prepareCounterCached(cache map[string]string, root, source string, styleRoo
 	if err = publishCache(temp, dir); err != nil {
 		return rel, err
 	}
-	if cache != nil {
-		cache[path] = rel
-	}
+	cache[path] = rel
 	return rel, nil
-}
-
-// PlaySoundW has no per-call gain. Scale the actual PCM payload, leaving RIFF metadata intact.
-func volumeFiles(dir, prefix string, original []byte) error {
-	if waveDurationMs(original) == 0 {
-		return fmt.Errorf("invalid WAV for gain adjustment")
-	}
-	out := bytes.Clone(original)
-	for step := 10; step < 100; step += 10 {
-		for i := 12; i+8 <= len(out); {
-			size := int(binary.LittleEndian.Uint32(out[i+4:]))
-			start := i + 8
-			if string(out[i:i+4]) == "data" {
-				for j := start; j+1 < start+size; j += 2 {
-					sample := int(int16(binary.LittleEndian.Uint16(original[j:])))
-					binary.LittleEndian.PutUint16(out[j:], uint16(int16(sample*step/100)))
-				}
-			}
-			i = start + size + size%2
-		}
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s-%d.wav", prefix, step)), out, 0644); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -49,10 +49,6 @@ func readCompactMedia(library, key, suffix string) ([]byte, string, error) {
 	return data, path, nil
 }
 
-func loadBuiltinTier(path, library string, kills int) (tier, error) {
-	return loadBuiltinTierForPrepare(path, library, kills, "")
-}
-
 func loadBuiltinTierForPrepare(path, library string, kills int, prepareRoot string) (tier, error) {
 	t := tier{kills: kills, path: path}
 	f, err := os.Open(path)

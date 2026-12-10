@@ -1,8 +1,8 @@
 import {userWidget,usable,game,adapter,widget,add,identity} from "./unreal.js";
-import {waveName,transitionWeight,iconLayout} from "./feedback.js";
+import {transitionWeight,iconLayout} from "./feedback.js";
 import {tierForCount} from "./streak.js";
 import {applyWeakpoint} from "./weakpoint.js";
-export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,getRowLifetime){
+export function createHUD(dir,getMode,getScale,getNumbers,getOffsetY,getRowLifetime){
     let panel=null,img,label,shown=null,frame=-1,lastCounterTexture=null;
     const textures=new Map(), frameLimit=128;
     const appliedTints=new WeakMap();
@@ -185,13 +185,6 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,g
             }
         }
     }
-    function preview(tier){
-        const file=waveName(getVolume());
-        if(!file)return "Muted";
-        const path=(tier.soundFolder||tier.folder)+"/"+file;
-        if(!playSoundFile(dir+"/"+path,{async:true}))throw Error("WAV playback rejected: "+path);
-        return "Submitted: "+path;
-    }
     function build(pc,mount){
         const view=userWidget(adapter("CSOverlay"),mount?mount.page:pc,usable(pc)?pc:null);
         const canvas=widget(view,"CanvasPanel");
@@ -256,7 +249,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,g
         try{if(!travel && usable(oldPanel))game(oldPanel,"RemoveFromParent");}catch(_){/* Already detached. */}
     }
     return {
-        preview,reset,
+        reset,
         hide,
         show(pc,tier,n,numbers,style,options={}){
             const demo=!!options.demo,mount=options.mount;

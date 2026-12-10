@@ -13,4 +13,4 @@ func present(*player, string, <-chan string) error {
 
 func gamePipe(string) (*os.File, error) { return nil, errors.New("Windows named pipe required") }
 
-func serveMusic(string, int64) error { return nil }
+func serveAudio(string, int64) error { return nil }
