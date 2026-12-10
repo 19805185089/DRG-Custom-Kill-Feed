@@ -14,6 +14,10 @@ import (
 
 // A style's optional counter.png is eleven equal cells in 0123456789× order.
 func prepareCounter(root, source string, styleRoots ...string) (string, error) {
+	return prepareCounterCached(nil, root, source, styleRoots...)
+}
+
+func prepareCounterCached(cache map[string]string, root, source string, styleRoots ...string) (string, error) {
 	path := filepath.Join(source, "default-counter.png")
 	for _, dir := range styleRoots {
 		candidate := filepath.Join(dir, "counter.png")
@@ -23,6 +27,9 @@ func prepareCounter(root, source string, styleRoots ...string) (string, error) {
 		} else if !os.IsNotExist(err) {
 			return "", err
 		}
+	}
+	if rel, ok := cache[path]; ok {
+		return rel, nil
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -49,6 +56,9 @@ func prepareCounter(root, source string, styleRoots ...string) (string, error) {
 		}
 	}
 	if ready {
+		if cache != nil {
+			cache[path] = rel
+		}
 		return rel, nil
 	}
 	atlas, err := png.Decode(bytes.NewReader(data))
@@ -79,7 +89,13 @@ func prepareCounter(root, source string, styleRoots ...string) (string, error) {
 			return "", closed
 		}
 	}
-	return rel, publishCache(temp, dir)
+	if err = publishCache(temp, dir); err != nil {
+		return rel, err
+	}
+	if cache != nil {
+		cache[path] = rel
+	}
+	return rel, nil
 }
 
 // PlaySoundW has no per-call gain. Scale the actual PCM payload, leaving RIFF metadata intact.
@@ -87,8 +103,8 @@ func volumeFiles(dir, prefix string, original []byte) error {
 	if waveDurationMs(original) == 0 {
 		return fmt.Errorf("invalid WAV for gain adjustment")
 	}
+	out := bytes.Clone(original)
 	for step := 10; step < 100; step += 10 {
-		out := bytes.Clone(original)
 		for i := 12; i+8 <= len(out); {
 			size := int(binary.LittleEndian.Uint32(out[i+4:]))
 			start := i + 8

@@ -42,6 +42,8 @@ type manifest struct {
 type tier struct {
 	kills   int
 	path    string
+	folder  string
+	reload  func() (tier, error)
 	frames  []*image.RGBA
 	ends    []time.Duration
 	wave    string
@@ -128,6 +130,10 @@ func waveDurationMs(b []byte) int {
 }
 
 func loadTier(path, cache string, kills int, optional bool) (tier, error) {
+	return loadTierForPrepare(path, cache, kills, optional, "")
+}
+
+func loadTierForPrepare(path, cache string, kills int, optional bool, prepareRoot string) (tier, error) {
 	t := tier{kills: kills, path: path}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -179,17 +185,80 @@ func loadTier(path, cache string, kills int, optional bool) (tier, error) {
 	if spec.Version != 1 || (hasIcon && ((spec.Icon != "icon.webp" && spec.Icon != "icon.png") || len(spec.FrameMs) < 1)) || (!hasIcon && (!optional || (files["sound.wav"] == nil && files["music.wav"] == nil))) || len(spec.FrameMs) > 90 || len(files) != expectedEntries {
 		return t, errors.New("invalid tier manifest or unexpected entries")
 	}
+	var elapsed time.Duration
+	for i, ms := range spec.FrameMs {
+		if ms < 10 || ms > 10000 {
+			return t, errors.New("frame duration outside 10..10000 ms")
+		}
+		if files[fmt.Sprintf("frames/%03d.png", i)] == nil {
+			return t, fmt.Errorf("missing frames/%03d.png", i)
+		}
+		elapsed += time.Duration(ms) * time.Millisecond
+		t.ends = append(t.ends, elapsed)
+	}
+	if files["music.wav"] != nil {
+		t.music, err = readMember(files, "music.wav")
+		if err != nil {
+			return t, err
+		}
+		t.musicMs = waveDurationMs(t.music)
+		if t.musicMs == 0 {
+			return t, errors.New("invalid music WAV")
+		}
+	}
+	var waveSize int64
+	if !optional || files["sound.wav"] != nil {
+		wav, err := readMember(files, "sound.wav")
+		if err != nil {
+			return t, err
+		}
+		t.soundMs = waveDurationMs(wav)
+		if t.soundMs == 0 {
+			return t, errors.New("invalid PCM16 WAV")
+		}
+		waveSize = int64(len(wav))
+		if err = os.MkdirAll(cache, 0755); err != nil {
+			return t, err
+		}
+		t.wave = filepath.Join(cache, fmt.Sprintf("%x.wav", sha256.Sum256(wav)))
+		existing, e := os.ReadFile(t.wave)
+		if e != nil || !bytes.Equal(existing, wav) {
+			f, e := os.CreateTemp(cache, "cue-")
+			if e != nil {
+				return t, e
+			}
+			defer os.Remove(f.Name())
+			_, e = f.Write(wav)
+			closeErr := f.Close()
+			if e != nil {
+				return t, e
+			}
+			if closeErr != nil {
+				return t, closeErr
+			}
+			if e = os.Rename(f.Name(), t.wave); e != nil {
+				return t, e
+			}
+		}
+	}
+	if prepareRoot != "" {
+		folder, err := tierFolder(path)
+		if err != nil {
+			return t, err
+		}
+		t.folder = folder
+		if tierReady(filepath.Join(prepareRoot, filepath.FromSlash(folder)), len(spec.FrameMs), waveSize, int64(len(t.music))) {
+			t.reload = func() (tier, error) { return loadTierForPrepare(path, cache, kills, optional, "") }
+			return t, nil
+		}
+	}
 	if hasIcon {
 		if _, err = readMember(files, spec.Icon); err != nil {
 			return t, err
 		}
 	}
-	var elapsed time.Duration
 	frameSize := 0
-	for i, ms := range spec.FrameMs {
-		if ms < 10 || ms > 10000 {
-			return t, errors.New("frame duration outside 10..10000 ms")
-		}
+	for i := range spec.FrameMs {
 		data, e := readMember(files, fmt.Sprintf("frames/%03d.png", i))
 		if e != nil {
 			return t, e
@@ -209,58 +278,15 @@ func loadTier(path, cache string, kills int, optional bool) (tier, error) {
 		rgba := image.NewRGBA(frame.Bounds())
 		draw.Draw(rgba, rgba.Bounds(), frame, image.Point{}, draw.Src)
 		t.frames = append(t.frames, rgba)
-		elapsed += time.Duration(ms) * time.Millisecond
-		t.ends = append(t.ends, elapsed)
-	}
-	if files["music.wav"] != nil {
-		t.music, err = readMember(files, "music.wav")
-		if err != nil {
-			return t, err
-		}
-		t.musicMs = waveDurationMs(t.music)
-		if t.musicMs == 0 {
-			return t, errors.New("invalid music WAV")
-		}
-	}
-	if optional && files["sound.wav"] == nil {
-		return t, nil
-	}
-	wav, err := readMember(files, "sound.wav")
-	if err != nil {
-		return t, err
-	}
-	t.soundMs = waveDurationMs(wav)
-	if t.soundMs == 0 {
-		return t, errors.New("invalid PCM16 WAV")
-	}
-	if err = os.MkdirAll(cache, 0755); err != nil {
-		return t, err
-	}
-	t.wave = filepath.Join(cache, fmt.Sprintf("%x.wav", sha256.Sum256(wav)))
-	existing, e := os.ReadFile(t.wave)
-	if e != nil || !bytes.Equal(existing, wav) {
-		f, e := os.CreateTemp(cache, "cue-")
-		if e != nil {
-			return t, e
-		}
-		defer os.Remove(f.Name())
-		_, e = f.Write(wav)
-		closeErr := f.Close()
-		if e != nil {
-			return t, e
-		}
-		if closeErr != nil {
-			return t, closeErr
-		}
-		if e = os.Rename(f.Name(), t.wave); e != nil {
-			return t, e
-		}
 	}
 	return t, nil
 }
 
 func loadStyle(dir, cache string) (style, error) { return loadOverlay(dir, "", cache) }
 func loadOverlay(dir, override, cache string) (style, error) {
+	return loadOverlayForPrepare(dir, override, cache, "")
+}
+func loadOverlayForPrepare(dir, override, cache, prepareRoot string) (style, error) {
 	locate := func(name string) string {
 		if override != "" {
 			p := filepath.Join(override, name)
@@ -308,9 +334,9 @@ func loadOverlay(dir, override, cache string) (style, error) {
 		// over a stale unpacked v1 file left from an older MintCat integration.
 		if _, err := os.Stat(compact); path == filepath.Join(dir, r.File) && err == nil {
 			library := filepath.Join(filepath.Dir(filepath.Dir(dir)), "Media")
-			t, e = loadBuiltinTier(compact, library, r.Kills)
+			t, e = loadBuiltinTierForPrepare(compact, library, r.Kills, prepareRoot)
 		} else {
-			t, e = loadTier(path, cache, r.Kills, false)
+			t, e = loadTierForPrepare(path, cache, r.Kills, false, prepareRoot)
 		}
 		if e != nil {
 			return s, fmt.Errorf("%s: %w", r.File, e)

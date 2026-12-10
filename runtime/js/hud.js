@@ -8,6 +8,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,g
     const appliedTints=new WeakMap();
     let ownerKey=null,embedded=null;
     let under, fading=false, digits, digitFolder=null, glyphs=[],cells=[];
+    let labelVisible=null, labelText=null, digitsVisible=null;
     let row=null,normal=null,rowImages=[],appliedScale=0;
     let counterSlot,rowSlot,appliedAnchorY=null;
     let viewportWidth=0,viewportHeight=0,viewportChecked=-Infinity,rowCapacity=1;
@@ -140,30 +141,49 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,g
     }
     function clearDigits(){
         for(const tex of glyphs)unroot(tex);
+        for(const cell of cells)cell.tex=null;
         glyphs=[];digitFolder=null;
+    }
+    function setLabel(visible,text){
+        if(visible && labelText!==text){game(label,"SetText",text);labelText=text;}
+        if(labelVisible!==visible){game(label,"SetVisibility",visible?3:1);labelVisible=visible;}
+    }
+    function setDigitsVisible(visible){
+        if(digitsVisible!==visible){game(digits,"SetVisibility",visible?3:1);digitsVisible=visible;}
     }
     function counter(pc,path,n){
         if(digitFolder!==path){clearDigits();digitFolder=path;}
         const text=n?"×"+n:"";
-        game(label,"SetVisibility",!path && n?3:1);
-        if(!path && n)game(label,"SetText",text);
-        game(digits,"SetVisibility",path&&n?3:1);
+        setLabel(!path && !!n,text);
+        setDigitsVisible(!!(path && n));
         if(!path || !n)return;
         for(let i=0;i<text.length;i++){
             const index=text[i]==="×"?10:Number(text[i]);
             if(!cells[i]){
                 const cell=widget(panel,"SizeBox"),image=widget(panel,"Image");
                 game(cell,"SetWidthOverride",16);game(cell,"SetHeightOverride",24);
-                add(cell,image);add(digits,cell);cells.push({cell,image});
+                add(cell,image);add(digits,cell);cells.push({cell,image,tex:null,visible:null});
             }
-            if(!glyphs[index]){
+            if(!usable(glyphs[index])){
                 const tex=texture(pc,dir+"/"+path+"/"+String(index).padStart(2,"0")+".png");
                 tex.AddToRoot();glyphs[index]=tex;
             }
-            game(cells[i].image,"SetBrushFromTexture",glyphs[index],false);
-            game(cells[i].cell,"SetVisibility",3);
+            const cell=cells[i],tex=glyphs[index];
+            if(cell.tex!==tex || !usable(cell.tex)){
+                setBrush(cell.image,tex,path+"/"+String(index).padStart(2,"0")+".png");
+                cell.tex=tex;
+            }
+            if(cell.visible!==true){
+                game(cell.cell,"SetVisibility",3);
+                cell.visible=true;
+            }
         }
-        for(let i=text.length;i<cells.length;i++)game(cells[i].cell,"SetVisibility",1);
+        for(let i=text.length;i<cells.length;i++){
+            if(cells[i].visible!==false){
+                game(cells[i].cell,"SetVisibility",1);
+                cells[i].visible=false;
+            }
+        }
     }
     function preview(tier){
         const file=waveName(getVolume());
@@ -229,6 +249,7 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,g
         for(const tex of textures.values())unroot(tex);
         textures.clear();lastCounterTexture=null;
         cells=[];rowImages=[];
+        labelVisible=labelText=digitsVisible=null;
         const oldPanel=embedded?embedded.fit:panel;
         embedded=panel=img=label=digits=under=row=normal=ownerKey=null;
         appliedAnchorY=counterSlot=rowSlot=null;appliedScale=0;viewportWidth=viewportHeight=0;viewportChecked=-Infinity;
@@ -284,12 +305,12 @@ export function createHUD(dir,getVolume,getMode,getScale,getNumbers,getOffsetY,g
             if(!mount && game(panel,"IsVisible")!==true)throw Error("HUD stayed hidden after SetVisibility");
             let numbersError=null;
             if(!horizontal && !getNumbers()){
-                game(digits,"SetVisibility",1);game(label,"SetVisibility",1);
+                setDigitsVisible(false);setLabel(false,"");
             }else if(!horizontal){
                 try{counter(world,numbers,n);}
                 catch(e){
                     numbersError=String(e);
-                    game(digits,"SetVisibility",1);game(label,"SetText","×"+n);game(label,"SetVisibility",3);
+                    setDigitsVisible(false);setLabel(true,"×"+n);
                 }
             }
             state.start=timing?timing.start:Date.now();

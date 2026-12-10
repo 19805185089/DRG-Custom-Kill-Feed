@@ -3,12 +3,16 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -70,15 +74,22 @@ func makeTestStyleSizes(t *testing.T, dir string, first, second int) {
 		t.Fatal(err)
 	}
 	z := zip.NewWriter(&archive)
-	for name, raw := range map[string][]byte{
-		"tier.json": []byte(`{"version":1,"icon":"icon.png","frameMs":[35,140]}`),
-		"icon.png":  frame, "frames/000.png": frame, "frames/001.png": encode(second), "sound.wav": wav,
-	} {
-		w, err := z.Create(name)
+	entries := []struct {
+		name string
+		data []byte
+	}{
+		{"tier.json", []byte(`{"version":1,"icon":"icon.png","frameMs":[35,140]}`)},
+		{"icon.png", frame},
+		{"frames/000.png", frame},
+		{"frames/001.png", encode(second)},
+		{"sound.wav", wav},
+	}
+	for _, entry := range entries {
+		w, err := z.Create(entry.name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = w.Write(raw); err != nil {
+		if _, err = w.Write(entry.data); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,5 +304,162 @@ func TestWarmCacheRepairsMissingSwitchTargets(t *testing.T) {
 	fixed, err := os.ReadFile(first)
 	if err != nil || !bytes.Equal(fixed, original) {
 		t.Fatal("first frame still truncated despite an intact WAV", err)
+	}
+}
+
+func TestWarmCacheSkipsDecodeAndPreservesValidation(t *testing.T) {
+	source, saved := t.TempDir(), t.TempDir()
+	makeTestStyle(t, filepath.Join(source, "Styles", "alpha"))
+	makeTestStyle(t, filepath.Join(source, "Styles", "beta"))
+	if err := prepare(source, saved); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(saved, "Saved", "SaveGames", "Mods", saveFolder)
+	coldCatalog, err := os.ReadFile(filepath.Join(root, "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Warm load must skip frame decoding while keeping metadata intact.
+	warmTier, err := loadTierForPrepare(
+		filepath.Join(source, "Styles", "alpha", "01.webpack"),
+		filepath.Join(root, "audio-cache"), 1, false, root,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warmTier.reload == nil || len(warmTier.frames) != 0 || len(warmTier.ends) != 2 {
+		t.Fatalf("expected warm tier to skip frame decode, got reload=%v frames=%d ends=%d", warmTier.reload != nil, len(warmTier.frames), len(warmTier.ends))
+	}
+	// If a cached frame disappears between warm load and prepareTier, prepareTier must reload and repair it.
+	toctouFrame := filepath.Join(root, filepath.FromSlash(warmTier.folder), "001.png")
+	wantToctou, err := os.ReadFile(toctouFrame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(toctouFrame); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = prepareTier(root, warmTier); err != nil {
+		t.Fatal(err)
+	}
+	fixedToctou, err := os.ReadFile(toctouFrame)
+	if err != nil || !bytes.Equal(fixedToctou, wantToctou) {
+		t.Fatalf("frame removed after warm load was not repaired by prepareTier: %v", err)
+	}
+	// If the source archive is replaced before a missing-frame reload, prepareTier must publish under the new hash, not the old one.
+	if err = os.Remove(toctouFrame); err != nil {
+		t.Fatal(err)
+	}
+	makeTestStyleSizes(t, filepath.Join(source, "Styles", "alpha"), 512, 512)
+	swapped, err := prepareTier(root, warmTier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swapped.Folder == warmTier.folder {
+		t.Fatalf("reloaded replacement archive reused old cache folder %s", swapped.Folder)
+	}
+	if _, err = os.Stat(toctouFrame); !os.IsNotExist(err) {
+		t.Fatalf("old cache folder %s was poisoned by replacement archive", warmTier.folder)
+	}
+	rawSwapped, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(swapped.Folder), "001.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(rawSwapped)); err != nil || cfg.Width != 512 || cfg.Height != 512 {
+		t.Fatalf("expected 512x512 frame under new hash folder, got %v (%v)", cfg, err)
+	}
+	makeTestStyle(t, filepath.Join(source, "Styles", "alpha"))
+	// Concurrent warm prepares must succeed and match cold catalog byte-for-byte.
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- prepare(source, saved)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	warmCatalog, err := os.ReadFile(filepath.Join(root, "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(coldCatalog, warmCatalog) {
+		t.Fatalf("warm catalog differed from cold catalog:\ncold: %s\nwarm: %s", coldCatalog, warmCatalog)
+	}
+	// Missing cached frame must trigger full decode and repair.
+	cachedFrame := filepath.Join(root, filepath.FromSlash(warmTier.folder), "001.png")
+	wantFrame, err := os.ReadFile(cachedFrame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(cachedFrame); err != nil {
+		t.Fatal(err)
+	}
+	if err = prepare(source, saved); err != nil {
+		t.Fatal(err)
+	}
+	repairedFrame, err := os.ReadFile(cachedFrame)
+	if err != nil || !bytes.Equal(repairedFrame, wantFrame) {
+		t.Fatalf("missing cached frame was not repaired: %v", err)
+	}
+	// Corrupted source .webpack must still be rejected.
+	if err = os.WriteFile(filepath.Join(source, "Styles", "alpha", "01.webpack"), []byte("corrupted"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = prepare(source, saved); err != nil {
+		t.Fatal(err)
+	}
+	afterCorrupt, err := os.ReadFile(filepath.Join(root, "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Styles   []preparedStyle
+		Warnings []string
+	}
+	if err = json.Unmarshal(afterCorrupt, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Styles) != 1 || parsed.Styles[0].ID != "beta" {
+		t.Fatalf("corrupted source style was not rejected: %#v", parsed.Styles)
+	}
+}
+
+func TestVolumeFilesBufferReuseMatchesIndependentScaling(t *testing.T) {
+	wav, err := os.ReadFile("../styles/big-dog/01.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err = volumeFiles(dir, "sound", wav); err != nil {
+		t.Fatal(err)
+	}
+	for step := 10; step < 100; step += 10 {
+		expected := bytes.Clone(wav)
+		for i := 12; i+8 <= len(expected); {
+			size := int(binary.LittleEndian.Uint32(expected[i+4:]))
+			start := i + 8
+			if string(expected[i:i+4]) == "data" {
+				for j := start; j+1 < start+size; j += 2 {
+					sample := int(int16(binary.LittleEndian.Uint16(wav[j:])))
+					binary.LittleEndian.PutUint16(expected[j:], uint16(int16(sample*step/100)))
+				}
+			}
+			i = start + size + size%2
+		}
+		got, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("sound-%d.wav", step)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sha256.Sum256(got) != sha256.Sum256(expected) {
+			t.Fatalf("sound-%d.wav hash mismatch", step)
+		}
 	}
 }

@@ -65,22 +65,32 @@ func tierReady(dir string, frameCount int, wavSize int64, musicSize int64) bool 
 	}
 	return true
 }
+func tierFolder(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, file); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("media/v13-%x", h.Sum(nil)), nil
+}
+
 func prepareTier(root string, t tier) (preparedTier, error) {
 	p := preparedTier{Kills: t.kills, SoundMs: t.soundMs, MusicMs: t.musicMs}
 	if t.musicMs > 0 {
 		p.MusicKey = fmt.Sprintf("%x", sha256.Sum256(t.music))
 	}
-	file, err := os.Open(t.path)
-	if err != nil {
-		return p, err
+	folder := t.folder
+	if folder == "" {
+		var err error
+		if folder, err = tierFolder(t.path); err != nil {
+			return p, err
+		}
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, file)
-	file.Close()
-	if err != nil {
-		return p, err
-	}
-	p.Folder = fmt.Sprintf("media/v13-%x", h.Sum(nil))
+	p.Folder = folder
 	prev := time.Duration(0)
 	for _, end := range t.ends {
 		p.Ms = append(p.Ms, int((end-prev)/time.Millisecond))
@@ -96,9 +106,17 @@ func prepareTier(root string, t tier) (preparedTier, error) {
 		}
 		waveSize = info.Size()
 	}
-	if tierReady(dir, len(t.frames), waveSize, int64(len(t.music))) {
+	if tierReady(dir, len(t.ends), waveSize, int64(len(t.music))) {
 		return p, nil
 	}
+	if len(t.frames) != len(t.ends) && t.reload != nil {
+		reloaded, err := t.reload()
+		if err != nil {
+			return p, err
+		}
+		return prepareTier(root, reloaded)
+	}
+	var err error
 	if err = os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
 		return p, err
 	}
@@ -209,18 +227,19 @@ func prepare(source, saved string) error {
 		warnings = append(warnings, e.Error())
 	}
 	result := []preparedStyle{}
+	counterCache := map[string]string{}
 	// Release each style's decoded high-resolution frames before loading the next.
 	for _, id := range names {
-		s, e := loadOverlay(styleRoots[id], filepath.Join(custom, id), filepath.Join(root, "audio-cache"))
+		s, e := loadOverlayForPrepare(styleRoots[id], filepath.Join(custom, id), filepath.Join(root, "audio-cache"), root)
 		if e != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", id, e))
 			continue
 		}
 		out := preparedStyle{AudioDefaults: s.audioDefaults, RowSpacing: s.rowSpacing, RowLifetimeMs: s.rowLifetimeMs, WeakpointTint: s.weakpointTint, ID: s.id, Name: s.name, Window: int(s.window / time.Millisecond)}
-		counterPath, glyphErr := prepareCounter(root, source, filepath.Join(custom, s.id), styleRoots[id])
+		counterPath, glyphErr := prepareCounterCached(counterCache, root, source, filepath.Join(custom, s.id), styleRoots[id])
 		if glyphErr != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", s.id, glyphErr))
-			counterPath, _ = prepareCounter(root, source)
+			counterPath, _ = prepareCounterCached(counterCache, root, source)
 		}
 		out.Counter = counterPath
 		for _, t := range s.tiers {
@@ -235,7 +254,7 @@ func prepare(source, saved string) error {
 			continue
 		}
 		prepareWeakpoint := func(path string, kills int) *preparedTier {
-			t, err := loadTier(path, filepath.Join(root, "audio-cache"), kills, true)
+			t, err := loadTierForPrepare(path, filepath.Join(root, "audio-cache"), kills, true, root)
 			if err == nil {
 				var p preparedTier
 				p, err = prepareTier(root, t)

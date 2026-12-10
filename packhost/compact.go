@@ -50,6 +50,10 @@ func readCompactMedia(library, key, suffix string) ([]byte, string, error) {
 }
 
 func loadBuiltinTier(path, library string, kills int) (tier, error) {
+	return loadBuiltinTierForPrepare(path, library, kills, "")
+}
+
+func loadBuiltinTierForPrepare(path, library string, kills int, prepareRoot string) (tier, error) {
 	t := tier{kills: kills, path: path}
 	f, err := os.Open(path)
 	if err != nil {
@@ -82,6 +86,16 @@ func loadBuiltinTier(path, library string, kills int) (tier, error) {
 			return t, errors.New("invalid built-in music WAV")
 		}
 	}
+	if prepareRoot != "" {
+		folder, err := tierFolder(path)
+		if err != nil {
+			return t, err
+		}
+		t.folder = folder
+		if tierReady(filepath.Join(prepareRoot, filepath.FromSlash(folder)), len(spec.Frames), int64(len(wav)), int64(len(t.music))) {
+			t.reload = func() (tier, error) { return loadBuiltinTierForPrepare(path, library, kills, "") }
+		}
+	}
 	var elapsed time.Duration
 	var side int
 	for i, key := range spec.Frames {
@@ -93,21 +107,23 @@ func loadBuiltinTier(path, library string, kills int) (tier, error) {
 		if err != nil {
 			return t, err
 		}
-		cfg, err := webp.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return t, err
+		if t.reload == nil {
+			cfg, err := webp.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				return t, err
+			}
+			if cfg.Width != cfg.Height || (cfg.Width != 256 && cfg.Width != 512) || (i > 0 && cfg.Width != side) {
+				return t, errors.New("invalid built-in frame dimensions")
+			}
+			side = cfg.Width
+			frame, err := webp.Decode(bytes.NewReader(data))
+			if err != nil {
+				return t, err
+			}
+			rgba := image.NewRGBA(frame.Bounds())
+			draw.Draw(rgba, rgba.Bounds(), frame, image.Point{}, draw.Src)
+			t.frames = append(t.frames, rgba)
 		}
-		if cfg.Width != cfg.Height || (cfg.Width != 256 && cfg.Width != 512) || (i > 0 && cfg.Width != side) {
-			return t, errors.New("invalid built-in frame dimensions")
-		}
-		side = cfg.Width
-		frame, err := webp.Decode(bytes.NewReader(data))
-		if err != nil {
-			return t, err
-		}
-		rgba := image.NewRGBA(frame.Bounds())
-		draw.Draw(rgba, rgba.Bounds(), frame, image.Point{}, draw.Src)
-		t.frames = append(t.frames, rgba)
 		elapsed += time.Duration(ms) * time.Millisecond
 		t.ends = append(t.ends, elapsed)
 	}
